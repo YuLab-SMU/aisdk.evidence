@@ -65,6 +65,46 @@ session <- attr(server, "capr_session")  # host-side transcript access
 # server$listen()  # blocking; the caller decides when to serve
 ```
 
+#### Connect OpenAI Codex
+
+`evidence_mcp_serve()` is the one-shot blocking entry point made for MCP
+client configs (fail-closed input: a data frame or a `.csv` path — it never
+evaluates arbitrary R). Register it once:
+
+```sh
+codex mcp add capr-evidence -- Rscript -e \
+  "aisdk.evidence::evidence_mcp_serve('data/orders.csv')"
+```
+
+or in `~/.codex/config.toml` (project-scoped `.codex/config.toml` works in
+trusted projects):
+
+```toml
+[mcp_servers.capr_evidence]
+command = "Rscript"
+args = ["-e", "aisdk.evidence::evidence_mcp_serve('data/orders.csv')"]
+```
+
+Verify with `/mcp` inside a Codex session, then add this to the project's
+`AGENTS.md` so Codex uses the tools the way the gate expects:
+
+```markdown
+## Data access
+Answer data questions ONLY through the capr-evidence MCP tools. Read the
+digest first (capr_read_digest); it is the only authorized evidence. Cite
+exact field ids in every claim. Request additional fields only if they are
+listed under <available_on_request>, via capr_request_fields — denials are
+final, never retry them. Validate claims with capr_submit_claims before
+answering.
+```
+
+#### Connect Claude Code / Claude Desktop
+
+```sh
+claude mcp add capr-evidence -- Rscript -e \
+  "aisdk.evidence::evidence_mcp_serve('data/orders.csv')"
+```
+
 ### 4. The evidence workflow as a skill
 
 The bundled `capr-evidence` skill (registered with `aisdk.skill_roots` on

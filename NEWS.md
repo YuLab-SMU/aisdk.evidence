@@ -11,6 +11,11 @@
     tools (`capr_read_digest`, `capr_request_fields`, `capr_submit_claims`,
     `capr_session_status`) and a `capr://digest/<id>` resource through
     `aisdk.mcp` (suggested).
+  * `evidence_mcp_serve()`: the blocking one-shot stdio entry point for MCP
+    client configs — OpenAI Codex (`codex mcp add` / `config.toml`), Claude
+    Code, Claude Desktop. Fail-closed input (data frame or `.csv` path
+    only; never evaluates arbitrary R); returns the session invisibly on
+    disconnect for transcript inspection.
   * A bundled `capr-evidence` skill teaching agents the digest / request /
     cite / submit-claims workflow; registered with the core skill roots on
     load.

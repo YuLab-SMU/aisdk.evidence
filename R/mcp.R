@@ -92,3 +92,102 @@ evidence_mcp_server <- function(x,
   attr(server, "capr_session") <- session
   server
 }
+
+# Fail-closed input normalization for the one-shot server entry point,
+# mirroring the capR CLI's posture: a data frame or a .csv path, never
+# arbitrary R sources.
+evidence_serve_input <- function(input) {
+  if (is.data.frame(input)) {
+    return(input)
+  }
+  if (is.character(input) && length(input) == 1L && !is.na(input)) {
+    if (!grepl("\\.csv$", input, ignore.case = TRUE)) {
+      rlang::abort(c(
+        "`input` must be a data frame or a path to a .csv file.",
+        x = "Refusing to evaluate or deserialize arbitrary R input.",
+        i = "Load other formats yourself and pass the data frame."
+      ))
+    }
+    if (!file.exists(input)) {
+      rlang::abort(sprintf("CSV file not found: %s", input))
+    }
+    return(utils::read.csv(
+      input,
+      check.names = FALSE,
+      stringsAsFactors = FALSE
+    ))
+  }
+  rlang::abort("`input` must be a data frame or a path to a .csv file.")
+}
+
+#' Serve a capR Evidence Session over MCP stdio (Blocking)
+#'
+#' One-shot entry point for MCP clients that launch stdio servers from a
+#' command line — OpenAI Codex, Claude Code, Claude Desktop, or any other
+#' MCP host. Builds an [evidence_mcp_server()] over `input` and immediately
+#' starts the blocking stdio loop, so the whole server fits in one
+#' `Rscript -e` invocation. Server logs go to stderr; stdout carries only
+#' JSON-RPC.
+#'
+#' Input is fail-closed like the capR CLI: a data frame or a `.csv` path.
+#' Other formats must be loaded by the host first — this entry point never
+#' evaluates or deserializes arbitrary R input.
+#'
+#' @section Connecting OpenAI Codex:
+#' Register once (or edit `~/.codex/config.toml`):
+#'
+#' ```sh
+#' codex mcp add capr-evidence -- Rscript -e \
+#'   "aisdk.evidence::evidence_mcp_serve('data/orders.csv')"
+#' ```
+#'
+#' ```toml
+#' [mcp_servers.capr_evidence]
+#' command = "Rscript"
+#' args = ["-e", "aisdk.evidence::evidence_mcp_serve('data/orders.csv')"]
+#' ```
+#'
+#' Then verify with `/mcp` inside a Codex session. Pair it with an
+#' `AGENTS.md` note telling Codex to answer data questions only through the
+#' `capr_*` tools (see the README for a ready-made snippet).
+#'
+#' @section Connecting Claude Code:
+#' ```sh
+#' claude mcp add capr-evidence -- Rscript -e \
+#'   "aisdk.evidence::evidence_mcp_serve('data/orders.csv')"
+#' ```
+#'
+#' @param input A data frame, or a path to a `.csv` file read with
+#'   `utils::read.csv(check.names = FALSE)`.
+#' @inheritParams evidence_mcp_server
+#' @param ... Additional arguments passed to [evidence_mcp_server()] and on
+#'   to [capR::cap_agent_session()].
+#' @return Invisibly, the underlying `capr_agent_session` after the client
+#'   disconnects — its [capR::cap_agent_transcript()] records everything the
+#'   model saw and requested.
+#' @examples
+#' \dontrun{
+#' # As launched by an MCP client config:
+#' aisdk.evidence::evidence_mcp_serve("data/orders.csv")
+#' }
+#' @export
+evidence_mcp_serve <- function(input,
+                               question = NULL,
+                               budget = 800,
+                               policy = capR::cap_policy(),
+                               name = "capr-evidence",
+                               version = "0.1.0",
+                               ...) {
+  x <- evidence_serve_input(input)
+  server <- evidence_mcp_server(
+    x,
+    question = question,
+    budget = budget,
+    policy = policy,
+    name = name,
+    version = version,
+    ...
+  )
+  server$listen()
+  invisible(attr(server, "capr_session"))
+}
