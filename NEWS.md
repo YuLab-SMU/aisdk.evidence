@@ -1,0 +1,19 @@
+# aisdk.evidence 0.1.0
+
+* First release. Bridges the `capR` evidence runtime into the `aisdk`
+  toolkit:
+  * `evidence_semantic_adapter()`: a semantic adapter for data frames whose
+    identity/schema/summary/preview callbacks are backed by bounded, redacted
+    `capR::cap_digest()` evidence packs, with a fail-closed
+    `validate_action()` policy gate. Registered with the core semantic
+    registry on load via the `aisdk.semantic_registry_registrars` option.
+  * `evidence_mcp_server()`: exposes a `capR::cap_agent_session()` as MCP
+    tools (`capr_read_digest`, `capr_request_fields`, `capr_submit_claims`,
+    `capr_session_status`) and a `capr://digest/<id>` resource through
+    `aisdk.mcp` (suggested).
+  * A bundled `capr-evidence` skill teaching agents the digest / request /
+    cite / submit-claims workflow; registered with the core skill roots on
+    load.
+  * `expect_grounded_citations()`: a mechanical, citation-based grounding
+    expectation for agent evals, the deterministic counterpart of `aisdk`'s
+    LLM-judge `expect_no_hallucination()`.

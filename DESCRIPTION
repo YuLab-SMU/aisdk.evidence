@@ -1,0 +1,23 @@
+Package: aisdk.evidence
+Title: 'capR' Evidence Packs, Policy Gates, and Citations for the 'aisdk' Toolkit
+Version: 0.1.0
+Authors@R: person("Yonghe", "Xia", , "xiayh17@gmail.com", role = c("aut", "cre"))
+Description: Bridges the 'capR' evidence runtime into the 'aisdk' toolkit.
+    'aisdk' bounds model context by tokens; 'capR' bounds disclosure by policy
+    and makes claims citable. This package registers a semantic adapter so
+    data objects entering an 'aisdk' session context become bounded, redacted,
+    citable 'capR' digests instead of raw values, exposes 'capR' agent
+    sessions as 'MCP' tools and resources through 'aisdk.mcp', teaches agents
+    the evidence workflow as a bundled skill, and adds a mechanical
+    citation-grounding expectation to the 'aisdk' eval toolkit.
+License: MIT + file LICENSE
+Encoding: UTF-8
+Roxygen: list(markdown = TRUE)
+RoxygenNote: 7.3.3
+Imports: aisdk, capR, rlang
+Suggests: aisdk.mcp, withr, testthat (>= 3.0.0)
+Remotes: YuLab-SMU/aisdk, xiayh0107/capR@agent/agentic-strategy-seams
+Config/testthat/edition: 3
+URL: https://github.com/YuLab-SMU/aisdk.evidence
+BugReports: https://github.com/YuLab-SMU/aisdk.evidence/issues
+Depends: R (>= 4.1.0)
