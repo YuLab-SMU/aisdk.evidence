@@ -24,8 +24,6 @@ via `aisdk.mcp`, and agents can **learn the evidence workflow as a skill**.
 pak::pak("YuLab-SMU/aisdk.evidence")
 ```
 
-<!-- TODO: DESCRIPTION currently pins Remotes: xiayh0107/capR@agent/agentic-strategy-seams.
-     Repoint it at xiayh0107/capR (main) once that branch merges. -->
 
 ## Features
 
