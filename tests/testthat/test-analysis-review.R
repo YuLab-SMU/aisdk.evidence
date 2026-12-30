@@ -373,3 +373,31 @@ test_that("very small category glyphs are checked separately from bar geometry",
   im[265:278, 191:196, ] <- 0
   expect_null(review_pixels(png::writePNG(im), c(100, 200)))
 })
+
+test_that("a numeric subject cannot borrow another row's support or an outside name", {
+  x <- audit_fixture()
+  x$prose <- '{"s1":["supported","all"],"coverage":"supported"}'
+  note <- x$policy$checkpoint(x$ask)
+  expect_lt(regexpr('"group":20', note)[[1L]], regexpr('"group":10', note)[[1L]])
+  for (bad in c("Group 10, n=1.", "Group 20 with n 2.", "Group 10 (East).")) {
+    expect_false(isTRUE(x$policy$verify(bad, x$ask)))
+  }
+  expect_true(isTRUE(x$policy$verify("Group 10 with n 2.", x$ask)))
+  rows <- review_facts(x$art$table, 2, "km")$rows
+  expect_null(review_roles("Group 10 (East).", rows, "Use group 10 (East) as stated."))
+  expect_null(review_roles("Group 10 (n=2).", rows))
+  expect_equal(review_roles("Group 10 (East).", rows, "Group 20 (East)"), "subject")
+})
+
+test_that("caption uncertainty does not trigger a layout change or override a visual defect", {
+  x <- audit_fixture()
+  x$caption <- '{"measure":"mean","extra":"new outcome","issue":"uncertain"}'
+  expect_match(x$policy$checkpoint(x$ask)$feedback, "title and value axis only")
+  image_prompt <- x$requests[[2]][[1]]$content[[1]]$text
+  expect_match(image_prompt, "Measured outer whitespace")
+  expect_false(grepl("137|200|v1", image_prompt))
+  x <- audit_fixture()
+  x$labels <- sub('"ok"', '"clipping"', x$labels)
+  expect_match(x$policy$checkpoint(x$ask)$feedback, "margins")
+  expect_length(x$requests, 2L)
+})

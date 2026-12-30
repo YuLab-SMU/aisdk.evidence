@@ -1,6 +1,6 @@
 # Check the submitted pixels, independently of labels supplied by the worker.
 # Supported geometry: positive, separated, single-colour columns on white.
-review_pixels <- function(bytes, values) {
+review_pixels <- function(bytes, values, layout = NULL) {
   if (!is.raw(bytes) || length(bytes) < 33L || length(bytes) > 2000000L ||
       !identical(as.integer(bytes[1:8]), c(137L,80L,78L,71L,13L,10L,26L,10L)) ||
       !identical(bytes[13:16], charToRaw("IHDR"))) stop("Expected a bounded PNG.")
@@ -22,6 +22,13 @@ review_pixels <- function(bytes, values) {
   pad <- seq_len(max(3L, floor(min(h, w) * 0.007)))
   if (any(ink[c(pad, h + 1L - pad), ]) || any(ink[, c(pad, w + 1L - pad)])) {
     return("Ink touches the margin. Restore whitespace and keep all labels inside the image.")
+  }
+  # Share only measured whitespace, never target heights, names or values.
+  # A white margin cannot rule out internal clipping or overlapping text.
+  if (!is.null(layout) && any(ink)) {
+    y <- range(which(rowSums(ink) > 0L))
+    x <- range(which(colSums(ink) > 0L))
+    layout$edges <- c(y[1L] - 1L, w - x[2L], h - y[2L], x[1L] - 1L)
   }
   rgb <- r * 65536 + g * 256 + b
   colours <- rgb[ink]
@@ -139,7 +146,8 @@ review_title_terms <- function(title, question, unit, field) {
 
 review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
                           caption = model, field = "group", literal_title = TRUE) {
-  mismatch <- review_pixels(bytes, target$value)
+  layout <- new.env(parent = emptyenv())
+  mismatch <- review_pixels(bytes, target$value, layout)
   if (!is.null(mismatch)) return(mismatch)
   # Do not show the reviewer the expected tick labels or bar heights.
   prompt <- paste(
@@ -148,6 +156,9 @@ review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
     "in left-to-right order. Estimate each height in axis units, not pixels.",
     "Check only visible defects: clipping, overlapping text, missing or illegible labels,",
     "and nonzero baselines. Numeric category labels are valid. Do not infer the task.",
+    paste("Measured outer whitespace in pixels (top right bottom left):", paste(layout$edges, collapse = " ")),
+    "Inspect the title, axis and ticks individually. Clipping requires visibly cut-off",
+    "text or marks, possibly inside the plot. A highest tick below the peak is normal.",
     "Report overlap only for visibly colliding glyphs, not mere repetition. Flag tiny",
     "or unreadable category labels even if you can guess the sequence.",
     "If bar values or sample sizes are printed, transcribe digits as strings left to right.",
@@ -210,7 +221,13 @@ review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
       !review_string(reading[["measure"]]) || !review_string(reading[["extra"]])) {
     stop("Invalid caption assessment.")
   }
-  if (code != "ok") return(unname(messages[code]))
-  if (tolower(trimws(reading[["extra"]])) != "none") return(unname(messages["title"]))
+  # A caption reader gets text only. Its uncertainty cannot diagnose
+  # rendering problems. Keep this repair scoped to the actual subject.
+  if (code == "units") return(unname(messages["units"]))
+  if (code != "ok" || tolower(trimws(reading[["extra"]])) != "none") {
+    return(paste("Correct the title and value axis only. Preserve the checked scale, bars and layout.",
+                 "Name the exact measure and subject using the task wording. Omit optional method",
+                 "details instead of changing the order of operations or adding an interpretation."))
+  }
   NULL
 }

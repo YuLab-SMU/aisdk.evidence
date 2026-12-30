@@ -82,15 +82,33 @@ review_gap_units <- function(span, facts, ids) {
 # Numeric coincidence does not establish the role of a number. Validate
 # explicit count assignments and simple rank assertions against cited rows,
 # including when the same numeric string occurs in the question.
-review_roles <- function(span, rows) {
+review_roles <- function(span, rows, question = "") {
   span <- gsub("(?<=[0-9]),(?=[0-9]{3}([^0-9]|$))", "", span, perl = TRUE)
   take <- function(pattern) {
     regmatches(span, gregexpr(pattern, span, perl = TRUE, ignore.case = TRUE))[[1L]]
   }
-  counts <- take("\\bn\\s*=\\s*[0-9]+(?:\\.[0-9]+)?(?![0-9eE])")
-  if (length(counts) && !all(as.numeric(sub("^.*=", "", counts)) %in% rows$n)) return("value")
+  count <- "\\bn(?:\\s*=\\s*|\\s+)([0-9]+(?:\\.[0-9]+)?)(?![0-9eE])"
+  counts <- take(count)
+  numbers <- function(x) as.numeric(sub(count, "\\1", x, perl = TRUE, ignore.case = TRUE))
+  if (length(counts) && !all(numbers(counts) %in% rows$n)) return("value")
   if (!is.numeric(rows$group)) return(NULL)
   key <- "\\bgroup\\s+([0-9]+)\\s+"
+  # A numerical group ID conveys no external codebook. Qualifiers that
+  # name a category need a mapping in the supplied source. Merely seeing
+  # a word in another sentence is insufficient. Numeric annotations and
+  # rank descriptors are checked separately.
+  alias <- "\\bgroup\\s+[0-9]+\\s*\\([[:alpha:]][[:alpha:] '-]*\\)"
+  for (hit in take(alias)) {
+    name <- sub("^.*\\((.*)\\)$", "\\1", hit)
+    if (!tolower(name) %in% c("highest", "lowest", "leader", "runner-up", "first", "second") &&
+        !grepl(tolower(hit), tolower(question), fixed = TRUE)) return("subject")
+  }
+  linked <- paste0("\\bgroup\\s+([0-9]+)(?:\\s+(?:with|has))?[,:(\\s]*", count)
+  for (hit in take(linked)) {
+    id <- as.numeric(sub(linked, "\\1", hit, perl = TRUE, ignore.case = TRUE))
+    n <- as.numeric(sub(linked, "\\2", hit, perl = TRUE, ignore.case = TRUE))
+    if (!any(rows$group == id & rows$n == n)) return("value")
+  }
   lead <- paste0(key, "(?:is (?:the )?(?:highest|leader)|ranks? first|ranked first|led)\\b")
   for (hit in take(lead)) {
     id <- as.numeric(sub(lead, "\\1", hit, perl = TRUE, ignore.case = TRUE))
@@ -127,7 +145,8 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
       "Only the supplied independent rows and facts can support results. Verify group,",
       "value, gap, direction, sample size, units, scope and all caveats. Allow rounding.",
       "Check levels against unit and absolute differences against gap_unit.",
-      "Match rank against rank, n against n, including tied ranks. A rounded gap of zero",
+      "Reject inferred category names and mappings absent from the supplied evidence.",
+      "Match each subject to its own row, n and rank. A rounded gap of zero",
       "does not prove equality. Any tie, equivalence or negligible effect needs evidence.",
       "Reject added causes, inferred exclusions, unsupported generalizations or extra facts.",
       "A limitation can restrict the scope to a stated design property or observed fact.",
@@ -174,9 +193,9 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
         if (status != "supported") return(status)
         if (!length(ids)) return("uncertain")
         if (!review_premise(spans[[key]], question)) return("unsupported")
-        role <- review_roles(spans[[key]], facts$rows[ids, , drop = FALSE])
+        role <- review_roles(spans[[key]], facts$rows[ids, , drop = FALSE], question)
         if (!is.null(role)) {
-          all_rows <- review_roles(spans[[key]], facts$rows)
+          all_rows <- review_roles(spans[[key]], facts$rows, question)
           return(if (is.null(all_rows)) "unlinked" else all_rows)
         }
         if (!review_numbers(spans[[key]], facts, ids, question)) {

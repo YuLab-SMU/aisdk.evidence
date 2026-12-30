@@ -152,6 +152,11 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
       }
       cache$facts <- review_facts(target, observed, unit)
       cache$target <- target
+      # Place facts for a subject together. Reorder only the writer's
+      # display. Evidence IDs and the judge's table stay in key order.
+      display <- cache$facts
+      display$rows <- display$rows[order(display$rows$rank), , drop = FALSE]
+      cache$display <- review_json(display)
     }
     difference <- review_mismatch(actual, cache$target, tolerance)
     if (!is.null(difference)) return(list(feedback = difference))
@@ -170,8 +175,10 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
               "If asked for a limitation, add one short separate sentence naming a specific",
               "selection or calculation rule from the request and what it limits the comparison to.",
               "State only that scope. Do not infer actual exclusions, assumptions, effects or causes.",
-              "Omit optional comparisons and adjectives. Give counts with their exact counting unit.",
-              review_json(cache$facts), "Revision", revision, sep = "\n")
+              "Use the exact group keys alone. Do not supply unprovided names for codes.",
+              "Omit optional comparisons. Bind each count to its own row and counting unit.",
+              "Rows follow rank, with ties preserved. Use n and value from the SAME object.",
+              cache$display, "Revision", revision, sep = "\n")
       } else list(feedback = issue)
       cache$revision <- revision
     }
