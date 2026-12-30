@@ -20,6 +20,13 @@
 #' @param policy A [capR::cap_policy()] governing disclosure.
 #' @param name MCP server name.
 #' @param version MCP server version string.
+#' @param support Optional trusted function of each full claim text, cited IDs
+#'   and current digest, as in [expect_grounded_citations()]. Only submissions
+#'   passing this check reach capR and its transcript. All submissions,
+#'   including rejections, count toward a separate submission limit equal to
+#'   the session's max_turns. Other capR limits still apply. Clients cannot
+#'   supply rules. This covers submitted claims only. Check the actual answer
+#'   again before publishing it.
 #' @param ... Additional arguments passed to [capR::cap_agent_session()]
 #'   (e.g. `max_turns`, `adapter`, `registry`).
 #' @return An `aisdk.mcp::McpServer`, **not yet listening** — the caller
@@ -49,7 +56,10 @@ evidence_mcp_server <- function(x,
                                 policy = capR::cap_policy(),
                                 name = "capr-evidence",
                                 version = "0.1.0",
-                                ...) {
+                                ..., support = NULL) {
+  if (!is.null(support) && !is.function(support)) {
+    rlang::abort("`support` must be a function or NULL.")
+  }
   if (!aisdk::ensure_companion_package(
     "mcp",
     reason = "to expose capR evidence sessions as MCP tools"
@@ -71,6 +81,9 @@ evidence_mcp_server <- function(x,
   server <- aisdk.mcp::create_mcp_server(name = name, version = version)
 
   for (tool in capR::cap_aisdk_tools(session)) {
+    if (!is.null(support) && identical(tool$name, "capr_submit_claims")) {
+      tool <- guard_submissions(tool, session, support)
+    }
     server$add_tool(tool)
   }
 

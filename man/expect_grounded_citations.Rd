@@ -8,7 +8,8 @@ expect_grounded_citations(
   response,
   digest,
   min_grounded_ratio = 1,
-  info = NULL
+  info = NULL,
+  support = NULL
 )
 }
 \arguments{
@@ -21,14 +22,23 @@ in.}
 
 \item{min_grounded_ratio}{Minimum fraction of claims that must be grounded
 (default 1: every claim). A response with zero claims asserts nothing
-and counts as fully grounded (ratio 1).}
+and counts as fully grounded (ratio 1) for the citation metric alone.}
 
 \item{info}{Additional information for the failure message.}
+
+\item{support}{Optional trusted, read-only function of the complete
+claim text, its unique cited field IDs and the digest. Only claims
+with disclosed citations can reach the function. When set, require
+at least one claim, unique nonempty IDs and TRUE for every claim
+regardless of \code{min_grounded_ratio}. Errors fail the check. Never
+evaluate model code in this callback.}
 }
 \value{
 Invisibly, a list with \code{passed}, \code{ratio}, \code{claims},
 \code{grounded_claims}, \code{ungrounded_claim_ids}, \code{undisclosed_citations}, and
-the raw \code{validation} result.
+the raw \code{validation} result. With \code{support}, also includes
+\code{supported_claims} and \code{unsupported_claim_ids}. The ratio continues to
+measure citation coverage only.
 }
 \description{
 Test that an agent response is \emph{mechanically} grounded in a capR evidence
@@ -39,12 +49,12 @@ digest manifest. This mirrors capR's own agent grounding logic
 (\code{capr_agent_grounding}).
 }
 \details{
-This is the citation-based counterpart of \code{aisdk}'s LLM-judge
-\code{\link[aisdk:expect_no_hallucination]{aisdk::expect_no_hallucination()}}: instead of asking a model whether the
-response is supported by ground truth, it checks — deterministically and
-offline — that every claim cites evidence the digest actually disclosed.
-Use both: the judge catches unfaithful prose, the citation check catches
-claims that cite nothing or cite undisclosed fields.
+A disclosed field can be cited next to an invented interpretation.
+Supply \code{support} to check each full statement against its cited evidence.
+A trusted rule can bind a source revision, units and an exact statement.
+The caller is responsible for those rules and for keeping all report
+assertions in the contract's \code{claims} array. This expectation does not
+classify free prose outside that array.
 }
 \examples{
 digest <- capR::cap_digest(data.frame(x = 1:5), budget = 400)

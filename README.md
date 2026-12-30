@@ -114,7 +114,7 @@ validate claims with `capr_submit_claims` before answering.
 create_auto_skill_registry()$get_skill("capr-evidence")
 ```
 
-### 5. Mechanical grounding for evals
+### 5. Check citations and the statements they support
 
 ```r
 digest <- capR::cap_digest(data.frame(x = 1:5), budget = 400)
@@ -123,8 +123,23 @@ response <- list(claims = list(list(
   evidence = list("f1:table@shape#base")
 )), evidence = list(), warnings = list(), requests = list())
 
-expect_grounded_citations(response, digest)  # deterministic, offline
+expect_grounded_citations(response, digest)  # check disclosed IDs
+
+data <- data.frame(x = 1:5)
+support <- function(text, ids, source) {
+  identical(ids, "f1:table@shape#base") &&
+    identical(text, sprintf("%d rows", nrow(data)))
+}
+expect_grounded_citations(response, digest, support = support)
+server <- evidence_mcp_server(data, budget = 400, support = support)
 ```
+
+Use a trusted rule tied to the same source revision as the digest. In this
+example the shape field supports the row count. An explanation for missing
+rows needs separate evidence. The optional rule applies to every submitted
+claim and rejects extra assertions in the same sentence. An agent could
+still change its wording after submission. Verify the final answer at the
+publication boundary as well.
 
 ## Family conventions
 

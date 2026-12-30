@@ -25,6 +25,8 @@ test_that("skill body stays under 60 lines", {
 })
 
 test_that("skill is discoverable through aisdk skill discovery for the configured roots", {
+  # Do not scan unrelated or private skills on the developer machine.
+  withr::local_envvar(c(HOME = withr::local_tempdir(), AISDK_SKILL_PATHS = ""))
   skills_root <- system.file("skills", package = "aisdk.evidence")
   roots <- aisdk::default_skill_roots(project_dir = tempdir())
   expect_true(normalizePath(skills_root) %in% normalizePath(roots))

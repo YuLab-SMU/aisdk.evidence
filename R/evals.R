@@ -9,12 +9,12 @@
 #' digest manifest. This mirrors capR's own agent grounding logic
 #' (`capr_agent_grounding`).
 #'
-#' This is the citation-based counterpart of `aisdk`'s LLM-judge
-#' [aisdk::expect_no_hallucination()]: instead of asking a model whether the
-#' response is supported by ground truth, it checks — deterministically and
-#' offline — that every claim cites evidence the digest actually disclosed.
-#' Use both: the judge catches unfaithful prose, the citation check catches
-#' claims that cite nothing or cite undisclosed fields.
+#' A disclosed field can be cited next to an invented interpretation.
+#' Supply `support` to check each full statement against its cited evidence.
+#' A trusted rule can bind a source revision, units and an exact statement.
+#' The caller is responsible for those rules and for keeping all report
+#' assertions in the contract's `claims` array. This expectation does not
+#' classify free prose outside that array.
 #'
 #' @param response The agent response: an R list or JSON string matching the
 #'   `cap.contract_response.v1` shape (`claims`, each with `id`, `text`,
@@ -23,11 +23,19 @@
 #'   in.
 #' @param min_grounded_ratio Minimum fraction of claims that must be grounded
 #'   (default 1: every claim). A response with zero claims asserts nothing
-#'   and counts as fully grounded (ratio 1).
+#'   and counts as fully grounded (ratio 1) for the citation metric alone.
 #' @param info Additional information for the failure message.
+#' @param support Optional trusted, read-only function of the complete
+#'   claim text, its unique cited field IDs and the digest. Only claims
+#'   with disclosed citations can reach the function. When set, require
+#'   at least one claim, unique nonempty IDs and TRUE for every claim
+#'   regardless of `min_grounded_ratio`. Errors fail the check. Never
+#'   evaluate model code in this callback.
 #' @return Invisibly, a list with `passed`, `ratio`, `claims`,
 #'   `grounded_claims`, `ungrounded_claim_ids`, `undisclosed_citations`, and
-#'   the raw `validation` result.
+#'   the raw `validation` result. With `support`, also includes
+#'   `supported_claims` and `unsupported_claim_ids`. The ratio continues to
+#'   measure citation coverage only.
 #' @examples
 #' digest <- capR::cap_digest(data.frame(x = 1:5), budget = 400)
 #' field_id <- vapply(
@@ -45,7 +53,11 @@
 expect_grounded_citations <- function(response,
                                       digest,
                                       min_grounded_ratio = 1,
-                                      info = NULL) {
+                                      info = NULL,
+                                      support = NULL) {
+  if (!is.null(support) && !is.function(support)) {
+    rlang::abort("`support` must be a function or NULL.")
+  }
   if (!inherits(digest, "cap_digest")) {
     rlang::abort("`digest` must be a `cap_digest` from capR::cap_digest().")
   }
@@ -105,23 +117,10 @@ expect_grounded_citations <- function(response,
   # grounded iff it cites >= 1 evidence id and every cited id is a *selected*
   # field in the digest manifest.
   claims <- validation$normalizedResponse$claims %||% list()
-  disclosed <- vapply(
-    Filter(function(f) isTRUE(f$selected), digest$manifest$fields %||% list()),
-    function(f) f$fieldId,
-    character(1)
-  )
-
-  claim_evidence <- lapply(claims, function(claim) {
-    unique(as.character(unlist(claim$evidence, use.names = FALSE)))
-  })
-  grounded <- vapply(
-    seq_along(claims),
-    function(i) {
-      evidence <- claim_evidence[[i]]
-      length(evidence) > 0L && all(evidence %in% disclosed)
-    },
-    logical(1)
-  )
+  citations <- citation_rows(claims, digest)
+  grounded <- citations$grounded
+  disclosed <- citations$disclosed
+  claim_evidence <- citations$claim_evidence
   ungrounded_ids <- vapply(
     which(!grounded),
     function(i) claims[[i]]$id %||% sprintf("claim-index-%d", i),
@@ -147,13 +146,31 @@ expect_grounded_citations <- function(response,
     info_text
   )
 
+  extra <- list()
+  if (!is.null(support)) {
+    checked <- assess_claim_support(claims, citations, digest, support)
+    supported <- checked$supported
+    ids <- checked$ids
+    passed <- passed && total > 0L && all(supported)
+    extra <- list(supported_claims = as.integer(sum(supported)),
+                  unsupported_claim_ids = unname(ids[!supported]))
+    if (!passed) {
+      message <- sprintf(
+        "Claim support failed. Supported %d of %d. Check claim positions %s.%s",
+        sum(supported), total,
+        if (total) paste(which(!supported), collapse = ", ") else "(empty report)",
+        info_text
+      )
+    }
+  }
+
   if (requireNamespace("testthat", quietly = TRUE)) {
     testthat::expect(passed, message)
   } else if (!passed) {
     stop(message)
   }
 
-  invisible(list(
+  invisible(c(list(
     passed = passed,
     ratio = ratio,
     claims = total,
@@ -161,5 +178,5 @@ expect_grounded_citations <- function(response,
     ungrounded_claim_ids = as.character(ungrounded_ids),
     undisclosed_citations = as.character(undisclosed),
     validation = validation
-  ))
+  ), extra))
 }

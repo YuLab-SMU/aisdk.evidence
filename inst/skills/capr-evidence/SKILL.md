@@ -29,8 +29,11 @@ Raw values are never disclosed to you; sensitive columns arrive masked.
    transient error. Work with what is disclosed, and say so.
 5. **Validate before answering**: submit your claims with
    `capr_submit_claims` so the host checks every citation against the
-   manifest. Only answer after the claims validate; fix any reported
-   ungrounded claim by re-citing disclosed field ids or dropping it.
+   manifest and any configured support rules. Check every statement
+   against its cited text, including units, comparisons and limitations.
+   An absent record cannot establish why it is absent. Drop unsupported
+   inferences and validate the revised claims before answering. Use
+   only the validated wording in the answer.
 
 ## Claim shape
 

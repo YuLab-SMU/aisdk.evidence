@@ -136,3 +136,34 @@ test_that("a served session answers MCP messages end to end", {
   expect_match(digest_text, "cap digest", fixed = TRUE)
   expect_false(grepl("sk_test_123", digest_text, fixed = TRUE))
 })
+
+test_that("MCP checks the whole statement against current disclosed fields before submission", {
+  skip_if_not_installed("aisdk.mcp")
+  skip_if_not_installed("jsonlite")
+  source <- data.frame(x = 1:5)
+  expect_error(evidence_mcp_server(source, support = TRUE), "function")
+  server <- evidence_mcp_server(source, max_turns = 3, support = function(text, ids, digest) {
+    if (text == "unchecked") stop("private failure details")
+    identical(text, "5 rows") && identical(ids, "f1:table@shape#base") &&
+      identical(digest, attr(server, "capr_session")$digest)
+  })
+  session <- attr(server, "capr_session")
+  send <- function(text) {
+    claim <- list(id = "size", text = text, evidence = list("f1:table@shape#base"))
+    request <- list(jsonrpc = "2.0", id = 1, method = "tools/call",
+                    params = list(name = "capr_submit_claims",
+                                  arguments = list(claims = list(claim))))
+    reply <- server$process_message(jsonlite::toJSON(request, auto_unbox = TRUE))
+    jsonlite::fromJSON(reply$result$content[[1L]]$text)
+  }
+  for (text in c("5 rows because 3 went missing", "unchecked")) {
+    result <- send(text)
+    expect_false(result$ok)
+    expect_identical(result$validationErrors$code, "unsupported_claims")
+    expect_false(grepl("private|missing", jsonlite::toJSON(result, auto_unbox = TRUE)))
+    expect_length(session$turns, 0L)
+  }
+  expect_true(send("5 rows")$ok)
+  expect_identical(send("5 rows")$validationErrors$code, "submission_limit")
+  expect_length(session$turns, 1L)
+})

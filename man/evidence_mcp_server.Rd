@@ -11,7 +11,8 @@ evidence_mcp_server(
   policy = capR::cap_policy(),
   name = "capr-evidence",
   version = "0.1.0",
-  ...
+  ...,
+  support = NULL
 )
 }
 \arguments{
@@ -30,6 +31,14 @@ frame).}
 
 \item{...}{Additional arguments passed to \code{\link[capR:cap_agent_session]{capR::cap_agent_session()}}
 (e.g. \code{max_turns}, \code{adapter}, \code{registry}).}
+
+\item{support}{Optional trusted function of each full claim text, cited IDs
+and current digest, as in \code{\link[=expect_grounded_citations]{expect_grounded_citations()}}. Only submissions
+passing this check reach capR and its transcript. All submissions,
+including rejections, count toward a separate submission limit equal to
+the session's max_turns. Other capR limits still apply. Clients cannot
+supply rules. This covers submitted claims only. Check the actual answer
+again before publishing it.}
 }
 \value{
 An \code{aisdk.mcp::McpServer}, \strong{not yet listening} — the caller
