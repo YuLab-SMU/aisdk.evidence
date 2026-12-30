@@ -659,3 +659,29 @@ test_that("a required caveat needs a real supported span in the same judgment", 
   expect_false(isTRUE(rate("s2", "cause")))
   expect_false(isTRUE(rate("s2", note = "Limitation.")))
 })
+
+test_that("eligibility claims need evidence at the asserted level", {
+  facts <- review_facts(data.frame(group = c(7, 9), n = c(11, 14), value = c(3.4, 5.6)), 2, "km")
+  q <- "Report n eligible routes and typical distance."
+  check <- function(s, ids = 1:2, seen = 2L) {
+    f <- facts
+    f$observed <- seen
+    review_eligibility(s, q, f, ids)
+  }
+  expect_false(check("A minimum of eight eligible routes was not satisfied."))
+  expect_false(check("Group 7 failed to meet the requirement of at least 4 eligible routes.", 1L))
+  expect_false(check("The threshold of at most sixteen eligible routes was not met."))
+  expect_true(check("Group 7 fell short of the minimum of 13 eligible routes.", 1L))
+  expect_true(check("The threshold of at most 12 eligible routes was not met.", 2L))
+  expect_true(check("No group failed to meet the minimum of 8 eligible routes."))
+  expect_true(check("The threshold of at least eight operators was not met."))
+  expect_false(check("Operators with fewer than two routes were excluded.", seen = 5L))
+  expect_false(check("Two ineligible groups were dropped."))
+  expect_false(check("Some groups were removed by the eligibility threshold.", seen = NA_integer_))
+  expect_true(check("No groups were removed by the eligibility criterion."))
+  expect_true(check("Two groups were excluded by the threshold.", seen = 4L))
+  expect_false(check("Two ineligible groups were dropped.", seen = 5L))
+  expect_false(check("No groups were excluded by the threshold.", seen = 4L))
+  expect_true(check("Operators would be excluded if they failed the requirement."))
+  expect_true(check("Only routes meeting the threshold are retained."))
+})

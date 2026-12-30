@@ -339,6 +339,52 @@ review_premise_clause <- function(span, question) {
   grepl(clause, tolower(question), fixed = TRUE)
 }
 
+# Evidence has two grains: observed versus retained GROUPS, and n WITHIN
+# each retained group. A filtering instruction is not a log of exclusions.
+# Keep hypothetical rules separate from reports of actual attrition.
+review_eligibility <- function(span, question, facts, ids) {
+  s <- tolower(span)
+  has <- function(pattern) grepl(pattern, s, perl = TRUE)
+  terms <- paste0("\\b(?:qualif\\w*|(?:in)?eligib\\w*|requirements?|criteria|criterion|",
+                  "thresholds?|minimum|maximum|at least|at most|fewer than|more than)\\b")
+  if (!has(terms)) return(TRUE)
+  if (has("\\b(?:if|unless|would|could|might|hypothetical)\\b")) return(TRUE)
+  known <- isTRUE(is.finite(facts$observed))
+  losses <- if (known) facts$observed - facts$qualified
+  event <- paste0("\\b(?:was|were|(?:has|have|had) been)\\s+",
+                  "(?:dropped|removed|excluded|discarded|filtered out|disqualified|rejected)\\b")
+  number <- paste0("([0-9]+|", paste(review_cardinals, collapse = "|"), ")")
+  if (has(event)) {
+    # The table can witness a loss of groups, never loss of members.
+    # A bare group-level observation still needs semantic review.
+    groups <- paste0("\\bgroups?\\s+", event)
+    if (!known || !has(groups) || length(regmatches(s, gregexpr(event, s, perl = TRUE))[[1L]]) != 1L) {
+      return(FALSE)
+    }
+    quantifier <- paste0("\\b(no|", number, ")\\s+(?:ineligible\\s+)?", groups)
+    explicit <- regmatches(s, regexec(quantifier, s, perl = TRUE))[[1L]]
+    if (!length(explicit)) return(losses > 0)
+    k <- if (explicit[2L] == "no") "zero" else explicit[2L]
+    amount <- if (k %in% review_cardinals) match(k, review_cardinals) - 1L else as.numeric(k)
+    return(amount == losses)
+  }
+  failed <- paste0("\\b(?:(?:was|were|is|are|has been|have been) not (?:met|satisfied|reached)|",
+                   "failed to (?:meet|satisfy|reach)|fell short of|did not (?:meet|satisfy|reach))\\b")
+  if (!has(failed) || has("\\b(?:no|none|never)\\b")) return(TRUE)
+  # Test concrete bounds on the count unit, not the number of rows.
+  # If the statement could concern unobserved groups, leave it to the judge.
+  unit <- review_count_unit(question)
+  if (is.null(unit) || !known || losses != 0) return(TRUE)
+  bound <- paste0("\\b(at least|minimum of|at most|maximum of)\\s+", number, "\\s+", unit, "\\b")
+  hits <- regmatches(s, gregexpr(bound, s, perl = TRUE))[[1L]]
+  if (length(hits) != 1L) return(TRUE)
+  parts <- regmatches(hits, regexec(bound, hits, perl = TRUE))[[1L]]
+  k <- parts[3L]
+  cutoff <- if (k %in% review_cardinals) match(k, review_cardinals) - 1L else as.numeric(k)
+  counts <- facts$rows$n[ids]
+  if (parts[2L] %in% c("at least", "minimum of")) any(counts < cutoff) else any(counts > cutoff)
+}
+
 # A global "complete" verdict cannot stand in for a requested qualification.
 # Only activate on an explicit affirmative request. Leave incidental mentions
 # and optional or negated requirements to the general semantic check.
@@ -385,7 +431,9 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
       "a stated range. Verify aggregation and weighting even in paraphrases.",
       "Check number words and the unit of n. Distinguish a group, its members and",
       "the observations within each member. Check examples in parentheses too.",
-      "A group total is not the count for one member or the number of groups.",
+      "Test each threshold against the named count unit. Observed and qualified count",
+      "groups only. Use each row's n for its members. Never report actual removals",
+      "from a filtering rule alone. Require before and after counts at that same level.",
       "Distinguish removing observations from modifying values in place. Verify each",
       "method name against the actual operation, even when the stated formula is right.",
       "Match each subject to its own row, n and rank. A rounded gap of zero",
@@ -444,6 +492,7 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
         if (key %in% markers) return("supported")
         if (!review_premise(spans[[key]], question)) return("unsupported")
         if (!review_statistic(spans[[key]], question)) return("subject")
+        if (!review_eligibility(spans[[key]], question, facts, ids)) return("scope")
         role <- review_roles(spans[[key]], facts$rows[ids, , drop = FALSE], question, facts$qualified)
         if (!is.null(role)) {
           all_rows <- review_roles(spans[[key]], facts$rows, question)
