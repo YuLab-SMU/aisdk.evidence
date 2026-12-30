@@ -126,7 +126,7 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
       }
       if (is.null(cache$subset)) {
         return(list(feedback = paste("Your script failed to return a valid table on a reordered subset.",
-          "Handle gaps and ineligible subgroups. Use explicit numeric vectors after filtering.")))
+          "Collect each eligible key AND its result in one row. Drop NULL rows before binding.")))
       }
       attr(actual, "sample") <- cache$subset
     }
@@ -160,7 +160,13 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
       # Place facts for a subject together. Reorder only the writer's
       # display. Evidence IDs and the judge's table stay in key order.
       display <- cache$facts
+      # Row IDs, the minimum n and unlabelled group totals are
+      # for the judge. They are not sample counts or display categories.
       display$rows <- display$rows[order(display$rows$rank), , drop = FALSE]
+      display$rows$row <- NULL
+      display$weakest_n <- NULL
+      names(display)[names(display) == "qualified"] <- "qualified_groups"
+      names(display)[names(display) == "observed"] <- "observed_groups"
       cache$display <- review_json(display)
     }
     difference <- review_mismatch(actual, cache$target, tolerance)
@@ -174,17 +180,13 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
                              ask, max_tokens[2L], caption, columns[[1L]], literal_title)
       cache$evidence <- if (is.null(issue)) {
         paste("The host verified the table and rendered chart by independent calculation.",
-              "All file work is finished. Answer only what was asked, in short sentences.",
-              "Use full precision to rank. Round only at display with required trailing zeros.",
-              "Use behind_leader for gaps in gap_unit. Include every requested item.",
-              "If asked for a limitation, add one short separate sentence naming a specific",
-              "selection or calculation rule from the request and what it limits the comparison to.",
-              "State only that scope. Give no examples or implied assumptions. Keep each",
-              "count at its own aggregation level. Do not infer adequacy, exclusions or causes.",
-              "Use the exact group keys alone. Do not supply unprovided names for codes.",
-              "Plain prose only. No data dump, optional totals, ranges or extra comparisons.",
-              "Keep the requested statistic. Bind each count to its own row and counting unit.",
-              "Rows follow rank, with ties preserved. Use n and value from the SAME object.",
+              "Files finished. Return short plain prose with exactly the requested findings.",
+              "Use each ranked row as a unit. Keep its group key, n, measurement and rank together.",
+              "Copy no group names or codes beyond the keys. Use n only for the requested count unit.",
+              "Read gaps from behind_leader in gap_unit. Round once, keeping required trailing zeros.",
+              "Avoid optional comparisons, totals and interpretations. Check every requested item.",
+              "If asked for a limitation, label it explicitly. State in one sentence how a specific",
+              "rule limits the scope. Do not infer actual removals, causes or adequacy.",
               cache$display, "Revision", revision, sep = "\n")
       } else list(feedback = issue)
       cache$revision <- revision
@@ -208,19 +210,19 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
   # A small, syntactically safe schema saves a round trip to inspect the header.
   schema <- paste(names(raw), collapse = ",")
   known <- nchar(schema) <= 130L && all(grepl("^[a-zA-Z][a-zA-Z0-9_.]*$", names(raw)))
+  numeric_key <- !is.null(group) && is.numeric(raw[[group]])
   guidance <- paste(
-    if (known) paste("Input headers (data only):", schema, ". Start with the full script.")
-    else "Inspect the input header briefly.",
-    "Write and run in ONE call. Host checks files before prose.",
-    "Use split/lapply, NULL for excluded groups, do.call(rbind,...). Flatten scalar lists with unlist before math.",
-    "data.frame z in order:", paste(columns, collapse = ","),
-    "Sort z by key before BOTH outputs. Use write.csv with row.names=FALSE. Keep full precision.",
-    "Strip names from scalar estimates. Use print(z). Base R pattern (supply filename, title, unit):",
-    "z <- z[order(z[[1]]),]; png(file,width=950,height=620,pointsize=17); par(mar=c(5,6,4,2));",
-    'barplot(z[[3]],names.arg=z[[1]],col="steelblue",border=NA,las=1,main=title,ylab=unit); dev.off().',
-    "Omit extra axes and annotations unless required.",
-    if (literal_title) paste("Title: copy a SHORT phrase naming the exact derived measure.",
-                             "No new abbreviations or synonyms. Label only the final statistic."))
+    if (known) paste("Input headers (data only):", schema) else "Inspect the input header briefly.",
+    "Write AND run the full script in ONE call. Host checks files before prose.",
+    "Split within group. Emit key and result together for each eligible subset.",
+    "Omit NULLs, do.call(rbind,...), unname scalars. Recheck missing keys and ties.",
+    "Data frame z:", paste(columns, collapse = ","),
+    if (numeric_key) "Preserve the numeric key type. z[[1]] <- as.numeric(as.character(z[[1]]));",
+    "z <- z[order(z[[1]]),]; write.csv(z,file,row.names=FALSE); print(z). Keep full precision.",
+    "png(file,width=1050,height=650,pointsize=17); par(mar=c(5,6,4,2));",
+    'barplot(z[[3]],names.arg=z[[1]],col="steelblue",border=NA,las=1,main=title,ylab=axis); dev.off().',
+    "Value axis: FINAL statistic with units, one short line.",
+    if (literal_title) "Title: COPY a short phrase naming the subject verbatim from the task. No new words or acronyms.")
   pending <- function() if (is.null(cache$target)) 3L else 2L
   getExportedValue("aisdk", "delivery_review")(checkpoint, verify, confirm,
     instructions = guidance, checkpoint_calls = pending)

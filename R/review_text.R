@@ -106,6 +106,37 @@ review_total <- function(span, question, rows, qualified) {
   span
 }
 
+# Compare a factual, unqualified retained count only at the level for
+# which we have evidence. The number of groups cannot stand in for their
+# members or an unreported intermediate stratum. Leave bounds, named
+# subpopulations and per-group claims to the other checks.
+review_retained <- function(span, question, rows, qualified) {
+  if (!grepl("\\bretained\\b", span, ignore.case = TRUE, perl = TRUE)) return(span)
+  numeral <- paste0("([0-9]+|", paste(review_cardinals, collapse = "|"), ")")
+  noun <- "((?:[a-z]+ ){0,3}[a-z]+)"
+  claim <- paste0("^(?:overall,?\\s+)?(?:", numeral, "\\s+", noun,
+                  "\\s+(?:was|were) retained|(?:we|the analysis) retained\\s+",
+                  numeral, "\\s+", noun, ")[.!?]?$")
+  match <- regmatches(tolower(span), regexec(claim, tolower(span), perl = TRUE))[[1L]]
+  if (!length(match)) return(span)
+  k <- if (nzchar(match[2L])) match[2L] else match[4L]
+  what <- if (nzchar(match[3L])) match[3L] else match[5L]
+  if (grepl("^(or |to )", what)) return(span)
+  if (nrow(rows) != qualified) return(NULL)
+  count <- if (k %in% review_cardinals) match(k, review_cardinals) - 1L else as.numeric(k)
+  what <- sub("^(qualifying|retained|eligible) ", "", what)
+  if (what %in% c("group", "groups")) {
+    expected <- qualified
+  } else {
+    unit <- review_count_unit(question)
+    if (is.null(unit) || grepl("\\b(distinct|unique)\\b", unit) ||
+        !grepl(paste0("^", sub("^retained\\\\s\\+", "", unit), "$"), what,
+               ignore.case = TRUE, perl = TRUE)) return(NULL)
+    expected <- sum(rows$n)
+  }
+  if (count == expected) " " else NULL
+}
+
 # A percentage naming a design parameter can restate a multiplier.
 # Require the same explicit coefficient in both the source and the span.
 # Match decimal digits exactly. Never add percentages to the general
@@ -133,6 +164,15 @@ review_parameter_rates <- function(span, question) {
   span
 }
 
+review_rounded <- function(x, candidates) {
+  n <- as.numeric(x)
+  if (!is.finite(n)) return(FALSE)
+  digits <- if (grepl("[eE]", x)) 12L else if (grepl(".", x, fixed = TRUE)) {
+    nchar(sub("^[^.]*\\.", "", x))
+  } else 0L
+  any(abs(n - candidates) <= 0.5 * 10^(-digits) + 1e-10 * max(1, abs(n)))
+}
+
 # Conservative local check of measured numbers. A language model still has
 # to verify the association, comparison, units, meaning and source selection.
 review_numbers <- function(span, facts, ids, question) {
@@ -143,6 +183,8 @@ review_numbers <- function(span, facts, ids, question) {
   }
   s <- gsub("(?<=[0-9]),(?=[0-9]{3}([^0-9]|$))", "", span, perl = TRUE)
   rows <- facts$rows[unique(ids), , drop = FALSE]
+  s <- review_retained(s, question, rows, facts$qualified)
+  if (is.null(s)) return(FALSE)
   s <- review_subtotals(s, question, rows, facts$qualified)
   if (is.null(s)) return(FALSE)
   s <- review_total(s, question, rows, facts$qualified)
@@ -155,12 +197,7 @@ review_numbers <- function(span, facts, ids, question) {
   candidates <- c(rows$value, rows$behind_leader)
   all(vapply(values, function(x) {
     if (x %in% raw) return(TRUE)
-    n <- as.numeric(x)
-    if (!is.finite(n)) return(FALSE)
-    digits <- if (grepl("[eE]", x)) 12L else if (grepl(".", x, fixed = TRUE)) {
-      nchar(sub("^[^.]*\\.", "", x))
-    } else 0L
-    any(abs(n - candidates) <= 0.5 * 10^(-digits) + 1e-10 * max(1, abs(n)))
+    review_rounded(x, candidates)
   }, TRUE))
 }
 
@@ -301,6 +338,22 @@ review_roles <- function(span, rows, question = "", total = nrow(rows)) {
     id <- as.numeric(sub(lead, "\\1", hit, perl = TRUE, ignore.case = TRUE))
     if (!any(rows$group == id & rows$rank == 1)) return("direction")
   }
+  second <- paste0(key, "(?:(?:is|was) (?:the )?runner[- ]up|ranked second)\\b")
+  if (sum(rows$rank == 1) <= 1L) for (hit in take(second)) {
+    id <- as.numeric(sub(second, "\\1", hit, perl = TRUE, ignore.case = TRUE))
+    if (!any(rows$group == id & rows$rank == 2)) return("direction")
+  }
+  # Require a direct level assignment. A gap, a rank, or a sample
+  # count elsewhere in the same sentence is not a level assignment.
+  level <- paste0("\\bgroup\\s+([0-9]+),?\\s+(?:(?:with|has|had)\\s+)?(?:a\\s+)?",
+                  "(?:value|mean|median|estimate|rmse|total|score)",
+                  "(?:\\s+(?:of|was|is))?\\s*[:=]?\\s+",
+                  "([+-]?[0-9]+(?:\\.[0-9]+)?)(?![0-9eE]|[.,][0-9])")
+  for (hit in take(level)) {
+    parts <- regmatches(hit, regexec(level, hit, perl = TRUE, ignore.case = TRUE))[[1L]]
+    actual <- rows$value[rows$group == as.numeric(parts[2L])]
+    if (!length(actual) || !review_rounded(parts[3L], actual)) return("value")
+  }
   NULL
 }
 
@@ -420,6 +473,7 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
     coverage_rule <- if (required) paste(
       'Add a top-level "caveat" field. Give the span ID (such as "s4") that explains',
       "a specific constraint on interpretation or scope. A result or heading alone fails.",
+      "Cite the exact sentence explaining the consequence, not one reporting eligibility.",
       'If absent set both "caveat" and "coverage" to "missing".') else ""
     prompt <- paste(
       "Audit every assertion in each numbered prose span. It may contain several claims.",

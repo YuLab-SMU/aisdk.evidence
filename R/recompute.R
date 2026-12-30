@@ -132,6 +132,23 @@ review_program <- function(reply) {
   text
 }
 
+# A contradictory hint should cost the reference its existing code retry,
+# never send the worker back to edit a chart. This is a rejection-only
+# heuristic, not an R parser. Recognize a direct final value assignment
+# ending in a call. Computed variables and compound expressions are opaque.
+review_tag_conflict <- function(code, tag) {
+  if (is.null(tag)) return(FALSE)
+  lines <- trimws(strsplit(code, "\n", fixed = TRUE)[[1L]])
+  assignments <- lines[grepl("\\bvalue\\s*(?:=|<-)", lines, perl = TRUE) &
+                         !startsWith(lines, "#")]
+  if (!length(assignments)) return(FALSE)
+  last <- assignments[[length(assignments)]]
+  rhs <- sub("^.*\\bvalue\\s*(?:=|<-)\\s*", "", last, perl = TRUE)
+  direct <- "^(?:base::|stats::)?(mean|median|sum|quantile|IQR|sd)\\([^()]+\\)\\)*,?$"
+  hit <- regmatches(rhs, regexec(direct, rhs, perl = TRUE))[[1L]]
+  length(hit) > 0L && tolower(hit[2L]) != tolower(tag)
+}
+
 review_reference <- function(data, question, model, runner, ask, max_tokens, samples = NULL) {
   schema <- vapply(data, function(col) {
     paste(class(col)[1L], if (anyNA(col)) "with missing observations" else "")
@@ -148,13 +165,16 @@ review_reference <- function(data, question, model, runner, ask, max_tokens, sam
     "Prefer explicit split/lapply with one data.frame per group, joined with do.call(rbind,...).",
     "Do not rely on implicit expansion of matrix-valued columns. Check the three headers.",
     sep = "\n")
-  calculate <- function(instruction) {
+  calculate <- function(instruction, require_tag = FALSE) {
     code <- review_program(ask(model, list(list(role = "user", content = instruction)), max_tokens))
     if (is.null(code)) return(NULL)
+    tag <- review_operation(code)
+    if (require_tag && is.null(tag)) return(NULL)
+    if (review_tag_conflict(code, tag)) return(FALSE)
     tryCatch({
       calculate_on <- function(x) review_table(runner(code, x), c("group", "n", "value"))
       result <- calculate_on(data)
-      attr(result, "operation") <- review_operation(code)
+      attr(result, "operation") <- tag
       if (!is.null(samples)) attr(result, "sample") <- lapply(samples, calculate_on)
       result
     }, error = function(e) NULL)
@@ -164,13 +184,19 @@ review_reference <- function(data, question, model, runner, ask, max_tokens, sam
   target <- calculate(paste(prompt,
     "After write.csv you may append one R comment naming the final per-group statistic:",
     "# operation: NAME (use one of", paste(review_operations, collapse = ", "), ").",
+    "Name the OUTERMOST operation producing value, never an intermediate calculation.",
     "Return the entire R program, starting with read.csv."))
-  if (is.null(target)) {
+  if (identical(target, FALSE)) {
+    target <- calculate(paste(prompt, "The operation comment contradicts the output calculation.",
+      "Return a new complete program ending with # operation: NAME on its own line.",
+      "Match the final value calculation. Choose from", paste(review_operations, collapse = ", ")),
+      require_tag = TRUE)
+  } else if (is.null(target)) {
     target <- calculate(paste(prompt, "The previous program failed to produce a valid table.",
       "Use explicit for loops and a fresh results list. Combine the rows only once.",
       "Double-check column names, types and output."))
   }
-  if (is.null(target)) stop("Independent calculation unavailable.")
+  if (!is.data.frame(target)) stop("Independent calculation unavailable.")
   target
 }
 

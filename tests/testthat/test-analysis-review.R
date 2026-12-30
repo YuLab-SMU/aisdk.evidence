@@ -685,3 +685,101 @@ test_that("eligibility claims need evidence at the asserted level", {
   expect_true(check("Operators would be excluded if they failed the requirement."))
   expect_true(check("Only routes meeting the threshold are retained."))
 })
+
+test_that("numeric keys and reversed lexical order get a specific actionable correction", {
+  x <- audit_fixture()
+  expect_match(x$policy$instructions, "numeric key")
+  raw <- data.frame(group = c("02", "10"), score = 1:2)
+  p <- analysis_review(raw, "A mean", function() NULL, "code", function(...) NULL, "km")
+  expect_false(grepl("numeric key", p$instructions))
+  target <- data.frame(group = c(9, 110), n = 3, value = c(100, 200))
+  issue <- review_visual(audit_plot(200, 100), target, "A mean", "km", "vision",
+                         function(...) stop("pixels must fail first"), 100)
+  expect_match(issue, "lexicographic")
+  expect_match(issue, "as.numeric")
+  ordinary <- review_visual(audit_plot(150, 115), target, "A mean", "km", "vision",
+                             function(...) stop("pixels must fail first"), 100)
+  expect_false(grepl("lexicographic", ordinary))
+})
+
+test_that("a cross-row collision cannot license a value or a role in the same span", {
+  z <- review_facts(data.frame(group = c(12, 14), n = c(17, 22), value = c(2.036, 2.046)), 2, "kg")
+  check <- function(text) review_roles(text, z$rows)
+  expect_equal(check("Group 12 had a value of 2.05 kg."), "value")
+  expect_equal(check("The runner-up is group 12, with RMSE 2.05 kg."), "value")
+  expect_equal(check("Group 14 was the runner-up."), "direction")
+  expect_null(check("Group 12 had a value of 2.04 kg."))
+  expect_null(check("Group 12 was the runner-up."))
+  expect_null(check("Group 12, with a gap of 0.01 kg."))
+  expect_null(check("Group 12 had a mean of 2.04 kg, group 14 had a mean of 2.05 kg."))
+})
+
+test_that("a retained count needs evidence at the stated level even with an approving reader", {
+  z <- review_facts(data.frame(group = c(11, 12), n = c(3, 4), value = c(8, 9)), 2, "kg")
+  q <- "Within each batch (group) average the site means. Report n retained sites and the mean."
+  approves <- function(text) isTRUE(review_answer(text, z, q, "reader", function(...) {
+    '{"s1":["supported","all"],"coverage":"supported"}'
+  }, 400L, "tested"))
+  expect_false(approves("Two sites were retained."))
+  expect_false(approves("The analysis retained two qualifying observations."))
+  expect_true(approves("Two groups were retained."))
+  expect_true(approves("Seven sites were retained."))
+  expect_true(approves("7 sites were retained."))
+  expect_true(approves("At least two sites were retained per group."))
+  expect_true(approves("Only groups with two or more sites were retained."))
+  expect_false(approves("Three groups were retained."))
+  expect_false(approves("Seven sites were retained and the mean was 103.9 kg."))
+})
+
+test_that("contradictory operation tags fail the computation, never override the image", {
+  wrong <- paste('by_cell <- data.frame(value = quantile(y, .8))',
+                 'z <- data.frame(group = i, n = length(x), value = mean(by_cell$value))',
+                 'write.csv(z, "result.csv", row.names = FALSE)', '# operation: quantile', sep = "\n")
+  correct <- sub("operation: quantile", "operation: mean", wrong)
+  x <- audit_fixture()
+  state <- new.env()
+  state$calls <- 0L
+  run <- function(code, data) {
+    state$ran <- code
+    x$art$table
+  }
+  ask <- function(...) {
+    state$calls <- state$calls + 1L
+    if (state$calls == 1L) wrong else correct
+  }
+  ref <- review_reference(x$raw, "Mean of cell quantiles", "reader", run, ask, 400)
+  expect_equal(state$calls, 2L)
+  expect_equal(attr(ref, "operation"), "mean")
+  expect_identical(state$ran, correct)
+  expect_error(review_reference(x$raw, "Mean of cell quantiles", "reader",
+                                run, function(...) wrong, 400), "unavailable")
+  expect_error(review_reference(x$raw, "Mean of cell quantiles", "reader", run,
+    local({ state$calls <- 0L; function(...) {
+      state$calls <- state$calls + 1L
+      if (state$calls == 1L) wrong else "without metadata"
+    }}), 400), "unavailable")
+})
+
+test_that("an incomplete caption object can be replaced but a substantive veto cannot", {
+  x <- audit_fixture()
+  state <- new.env()
+  state$n <- 0L
+  read <- function(model, messages, max_tokens) {
+    if (model != "title") return(x$ask(model, messages, max_tokens))
+    state$n <- state$n + 1L
+    if (state$n == 1L) return('{"operation":"mean","measure":"mean","extra":"none"}')
+    '{"operation":"mean","measure":"mean","extra":"none","issue":"title"}'
+  }
+  issue <- x$policy$checkpoint(read)$feedback
+  expect_match(issue, "title and value axis")
+  expect_equal(state$n, 2L)
+  expect_false(x$policy$confirm("unchecked"))
+})
+
+test_that("long safe headers still fit the worker instruction allowance", {
+  raw <- data.frame(group = 1:2, x = 1:2)
+  names(raw)[2L] <- strrep("x", 124L)
+  p <- analysis_review(raw, "Group the scores", function() NULL, "reader",
+                       function(...) NULL, "km")
+  expect_lte(nchar(p$instructions), 1024L)
+})
