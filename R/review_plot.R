@@ -258,7 +258,8 @@ review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
     "Read them in isolation. Would they describe a raw level instead of a derived quantity?",
     "Reject that substitution even for identical units. A change without a sign is neutral.",
     'Return only JSON {"operation":"...","measure":"brief","extra":"brief or none","issue":"ok"} where issue is ok, title, units or uncertain.',
-    question, paste("Unit", unit), review_json(answer[c("title", "axis")]), sep = "\n")
+    question, paste("Unit", unit), review_json(answer[c("title", "axis")]),
+    "End the response at the closing brace. No explanation or additional fields.", sep = "\n")
   decode_caption <- function(x) {
     if (!review_string(x[["issue"]]) || !x[["issue"]] %in% c("ok", "title", "units", "uncertain") ||
         !review_string(x[["measure"]]) || !review_string(x[["extra"]])) {
@@ -267,7 +268,7 @@ review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
     x
   }
   reading <- review_object(ask, caption, check, max_tokens, decode_caption,
-    "Return one JSON object with operation, measure, extra and issue. Assess only the caption.")
+    "Assess only the caption. Return only JSON with operation, measure, extra and issue. Stop after the closing brace.")
   code <- reading[["issue"]]
   # A caption reader gets text only. Its uncertainty cannot diagnose
   # rendering problems. Keep this repair scoped to the actual subject.

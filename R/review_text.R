@@ -173,6 +173,39 @@ review_rounded <- function(x, candidates) {
   any(abs(n - candidates) <= 0.5 * 10^(-digits) + 1e-10 * max(1, abs(n)))
 }
 
+# A displayed ordinal is evidence about one row, not another measurement.
+# Remove only the ordinal after verifying both its key and its rank against
+# the cited rows. Other numbers in the same span still require support.
+review_rank_labels <- function(span, rows, question) {
+  if (!is.numeric(rows$group) || !grepl("\\brank", span, ignore.case = TRUE, perl = TRUE) ||
+      grepl("\\branks?\\s*\\(group\\)", question, ignore.case = TRUE, perl = TRUE)) return(span)
+  key <- "\\bgroup\\s+([0-9]+)(?![[:alnum:]_]|[.,][0-9])"
+  rank <- "\\brank(?:ed|s)?\\s+([0-9]+)(?:st|nd|rd|th)?(?![[:alnum:]_]|[.,][0-9])"
+  found <- gregexpr(rank, span, ignore.case = TRUE, perl = TRUE)[[1L]]
+  if (found[1L] < 0) return(span)
+  number <- function(text, pattern) {
+    hit <- regmatches(text, regexec(pattern, text, ignore.case = TRUE, perl = TRUE))[[1L]]
+    if (length(hit)) as.numeric(hit[2L])
+  }
+  for (i in rev(seq_along(found))) {
+    left <- substr(span, 1L, found[i] - 1L)
+    right <- substring(span, found[i] + attr(found, "match.length")[i])
+    before <- number(left, paste0(key, "[, (]*$"))
+    after <- number(right, paste0("^\\s*(?:\\((?:highest|lowest|runner-up)\\)\\s*)?",
+                                  "(?:(?:is|was|[:,])\\s*)?", key))
+    ids <- unique(c(before, after))
+    if (!length(ids) && endsWith(left, "(") && startsWith(right, ")")) {
+      all_keys <- regmatches(left, gregexpr(key, left, ignore.case = TRUE, perl = TRUE))[[1L]]
+      if (length(all_keys) == 1L) ids <- number(all_keys, key)
+    }
+    if (length(ids) != 1L) next
+    position <- number(substring(span, found[i]), rank)
+    if (!any(rows$group == ids & rows$rank == position)) return(NULL)
+    span <- paste0(left, "rank", right)
+  }
+  span
+}
+
 # Conservative local check of measured numbers. A language model still has
 # to verify the association, comparison, units, meaning and source selection.
 review_numbers <- function(span, facts, ids, question) {
@@ -183,6 +216,8 @@ review_numbers <- function(span, facts, ids, question) {
   }
   s <- gsub("(?<=[0-9]),(?=[0-9]{3}([^0-9]|$))", "", span, perl = TRUE)
   rows <- facts$rows[unique(ids), , drop = FALSE]
+  s <- review_rank_labels(s, rows, question)
+  if (is.null(s)) return(FALSE)
   s <- review_retained(s, question, rows, facts$qualified)
   if (is.null(s)) return(FALSE)
   s <- review_subtotals(s, question, rows, facts$qualified)
@@ -279,6 +314,13 @@ review_statistic_clause <- function(span, question) {
   if (!has("[0-9]", span)) return(TRUE)
   average <- "\\b(?:means?|averag(?:e[ds]?|ing))\\b"
   middle <- "\\b(?:medians?|50th percentile|p50|second quartile)\\b"
+  # Reject a direct arithmetic-mean result when the requested outer
+  # statistic is RMS. Intermediate means and explicit RMS labels are fine.
+  rms <- "\\b(?:root[ -]mean[ -]square(?:d)?|rmse?)\\b"
+  report <- paste0("\\breport\\s+(?:n[^.;!?]{0,80}?\\band\\s+)?(?:the\\s+)?", rms)
+  if (has(report, question) && !has(rms, span) &&
+      has(paste0("\\b(?:mean|average)(?:\\s+[a-z-]+){0,4}\\s+",
+                 "(?:of|is|was|at|equals?)\\s+[+-]?[0-9]"), span)) return(FALSE)
   if (has(average, question) == has(middle, question)) return(TRUE)
   other <- if (has(middle, question)) sub("means?", "mean", average, fixed = TRUE) else middle
   # Restrict this check to reported results, excluding incidental verbs
@@ -473,7 +515,8 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
     coverage_rule <- if (required) paste(
       'Add a top-level "caveat" field. Give the span ID (such as "s4") that explains',
       "a specific constraint on interpretation or scope. A result or heading alone fails.",
-      "Cite the exact sentence explaining the consequence, not one reporting eligibility.",
+      "Cite the exact sentence explaining the consequence. An explicit restriction on",
+      "what the results describe is a consequence. A threshold by itself is not.",
       'If absent set both "caveat" and "coverage" to "missing".') else ""
     prompt <- paste(
       "Audit every assertion in each numbered prose span. It may contain several claims.",
@@ -509,7 +552,8 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
       "Ignore file and plot requirements.",
       "Return JSON only. Each s-number must map to an array: status then supporting ROW",
       sprintf("indices from 1 to %d. Cite the row field, never group keys or observed.", facts$qualified),
-      "Every supported span needs rows. For differences cite BOTH the leading row and",
+      "Every supported span needs rows. A stated rank is the rank field on that row.",
+      "For differences cite BOTH the leading row and",
       "the row carrying the actual behind_leader amount. For comparisons or overall",
       'scope use ["supported","all"] instead of enumerating rows.',
       schema,

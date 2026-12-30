@@ -783,3 +783,53 @@ test_that("long safe headers still fit the worker instruction allowance", {
                        function(...) NULL, "km")
   expect_lte(nchar(p$instructions), 1024L)
 })
+
+test_that("rank numbers have to match the subject in the cited evidence", {
+  z <- review_facts(data.frame(group = c(81, 95, 206), n = c(12, 8, 13),
+                               value = c(74.51, 91.72, 74.51)), 3, "km")
+  accepts <- function(text, citation = '2') {
+    reply <- paste0('{"s1":["supported",', citation, '],"coverage":"supported"}')
+    isTRUE(review_answer(text, z, "Compare distances.", "reader",
+                         function(...) reply, 100, "test"))
+  }
+  expect_true(accepts("Rank 1 is group 95 with n=8 and 91.72 km."))
+  expect_true(accepts("Rank 1 (highest) was group 95."))
+  expect_true(accepts("Group 95 (rank 1, n=8) had 91.72 km."))
+  expect_true(accepts("Group 95 has 91.72 km (rank 1)."))
+  expect_true(accepts("Group 95 ranked 1st."))
+  expect_true(accepts("Rank 2: group 206.", '3'))
+  expect_true(accepts("Group 81 ranked 2nd.", '1'))
+  expect_false(accepts("Group 81 ranked 1st.", '"all"'))
+  expect_false(accepts("Rank 2 is group 95.", '"all"'))
+  expect_false(accepts("Group 95 (rank 8) had 91.72 km."))
+  expect_false(accepts("Group 95 (rank 1) had a value of 1 km."))
+  expect_false(accepts("The distance was 1 km."))
+  expect_false(accepts("Group 95 ranked 1st in the table with n=1."))
+  expect_false(accepts("Group 95 (rank 1.5) had 91.72 km."))
+  expect_false(accepts("Group 95 (rank 2) and group 81 (rank 1).", '"all"'))
+  expect_true(accepts("Group 95 (rank 1) and group 81 (rank 2).", '"all"'))
+  expect_error(accepts("Group 95 (rank 1) had 91.72 km.", '1'), "Incomplete supporting rows")
+})
+
+test_that("an arithmetic mean cannot stand in for a reported RMS", {
+  question <- "Use the mean per parcel. Report n parcels and the root mean square of errors."
+  expect_false(review_statistic("The highest mean error was 2.92 kg.", question))
+  expect_false(review_statistic("Group 72 had an average deviation of 5 kg.", question))
+  expect_true(review_statistic("The root mean square error was 2.92 kg.", question))
+  expect_true(review_statistic("The RMS of the mean errors was 2.92 kg.", question))
+  expect_true(review_statistic("The mean per parcel was used to compute the RMS of 2.92 kg.", question))
+  expect_true(review_statistic("The mean error is 2.92 kg.", "Report the mean of the RMS values."))
+  expect_true(review_statistic("The mean error was not reported for 3 parcels.", question))
+})
+
+test_that("a rank column is distinct from a measurement and from a category called rank", {
+  z <- review_facts(data.frame(group = c(47, 32), n = 51, value = c(82.05, 76.3)), 2, "kg")
+  expect_true(review_numbers("Rank 1, group 47.", z, 1, "Report output."))
+  expect_false(review_numbers("Rank 2, group 47.", z, 1:2, "Report output."))
+  # Rank 1 is not present in any field other than the ranking. The number
+  # 2 also appears independently as the number of observed groups.
+  expect_false(review_numbers("Rank 1, group 47, and 1 kg.", z, 1:2, "Report output."))
+  expect_equal(review_roles("Rank 1, group 47 had a value of 2 kg.", z$rows), "value")
+  expect_true(review_numbers("Rank 32 (group 32) had 76.30 kg.", z, 2, "Compare ranks (group)."))
+  expect_true(review_numbers("Rank 2, group 32.", z, 2, "Report output."))
+})
