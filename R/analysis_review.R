@@ -57,6 +57,10 @@
 #' @return An aisdk delivery review. Keep it live for read-only confirmation.
 #'   The approved audit links span indices to independent row numbers
 #'   and a digest of this revision. Row numbers follow ascending group key.
+#'   For recognized English requests to state a limitation, the logical
+#'   \code{caveat} column marks the supporting span. A missing or ungrounded
+#'   citation prevents approval. Implicit requests and indirect qualifications
+#'   can be misclassified.
 #' @export
 analysis_review <- function(data, question, artifacts, model, runner, unit, group = "group",
                             columns = c("group", "n", "value"), tolerance = 1e-7,

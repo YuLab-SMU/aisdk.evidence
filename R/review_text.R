@@ -45,6 +45,35 @@ review_bounds <- function(span, question) {
   span
 }
 
+review_count_unit <- function(question) {
+  unit <- "\\bn\\s+([a-z]+(?:\\s+[a-z]+){0,4}?)(?=\\s+(?:and|per|by|in|for|with)\\b|[.,;:]|$)"
+  match_unit <- regmatches(question, regexec(unit, question, perl = TRUE, ignore.case = TRUE))[[1L]]
+  if (!length(match_unit)) return(NULL)
+  paste(strsplit(match_unit[2L], "\\s+", perl = TRUE)[[1L]], collapse = "\\s+")
+}
+
+# A parenthesized sum can inherit its unit from an adjacent per-group
+# count. Verify every operand and the sum, even if the wrong sum happens
+# to be a group key or another number in the question.
+review_subtotals <- function(span, question, rows, qualified) {
+  suffix <- "\\(\\s*([0-9]+)\\s+(?:in\\s+)?total\\s*\\)"
+  if (!grepl(suffix, span, perl = TRUE, ignore.case = TRUE)) return(span)
+  phrase <- review_count_unit(question)
+  if (is.null(phrase) || nrow(rows) != qualified ||
+      grepl("\\b(?:distinct|unique)\\b", phrase, ignore.case = TRUE, perl = TRUE)) return(NULL)
+  pattern <- paste0("\\beach\\s+(?:(?:with|had|has|having)\\s+)?([0-9]+)\\s+",
+                    phrase, "\\s*", suffix)
+  hits <- gregexpr(pattern, span, perl = TRUE, ignore.case = TRUE)
+  found <- regmatches(span, hits)[[1L]]
+  for (hit in found) {
+    pair <- regmatches(hit, regexec(pattern, hit, perl = TRUE, ignore.case = TRUE))[[1L]]
+    if (!all(rows$n == as.numeric(pair[2L])) || sum(rows$n) != as.numeric(pair[3L])) return(NULL)
+  }
+  regmatches(span, hits) <- list(rep(" ", length(found)))
+  if (grepl(suffix, span, perl = TRUE, ignore.case = TRUE)) return(NULL)
+  span
+}
+
 # Compare an explicit total with the sum of per-group n, only when the
 # counting phrase matches the question. A total is not a distinct count.
 review_total <- function(span, question, rows, qualified) {
@@ -58,12 +87,10 @@ review_total <- function(span, question, rows, qualified) {
     if (any(vapply(parts, is.null, TRUE))) return(NULL)
     return(paste(unlist(parts), collapse = ","))
   }
-  unit <- "\\bn\\s+([a-z]+(?:\\s+[a-z]+){0,4}?)(?=\\s+(?:and|per|by|in|for|with)\\b|[.,;:]|$)"
-  match_unit <- regmatches(question, regexec(unit, question, perl = TRUE, ignore.case = TRUE))[[1L]]
-  if (!length(match_unit) ||
+  phrase <- review_count_unit(question)
+  if (is.null(phrase) ||
       grepl("\\b(?:distinct|unique|each|per|at least|at most|minimum|maximum)\\b",
             span, ignore.case = TRUE, perl = TRUE)) return(span)
-  phrase <- paste(strsplit(match_unit[2L], "\\s+", perl = TRUE)[[1L]], collapse = "\\s+")
   numeral <- paste0("([0-9]+|", paste(review_cardinals, collapse = "|"), ")")
   pattern <- paste0("(?<![.0-9-])\\b", numeral, "\\s+", phrase, "\\b")
   hits <- gregexpr(pattern, span, ignore.case = TRUE, perl = TRUE)
@@ -116,6 +143,8 @@ review_numbers <- function(span, facts, ids, question) {
   }
   s <- gsub("(?<=[0-9]),(?=[0-9]{3}([^0-9]|$))", "", span, perl = TRUE)
   rows <- facts$rows[unique(ids), , drop = FALSE]
+  s <- review_subtotals(s, question, rows, facts$qualified)
+  if (is.null(s)) return(FALSE)
   s <- review_total(s, question, rows, facts$qualified)
   if (is.null(s)) return(FALSE)
   s <- review_parameter_rates(s, question)
@@ -310,10 +339,42 @@ review_premise_clause <- function(span, question) {
   grepl(clause, tolower(question), fixed = TRUE)
 }
 
+# A global "complete" verdict cannot stand in for a requested qualification.
+# Only activate on an explicit affirmative request. Leave incidental mentions
+# and optional or negated requirements to the general semantic check.
+review_requests_caveat <- function(question) {
+  clauses <- strsplit(tolower(question), "[.!?;\\n]", perl = TRUE)[[1L]]
+  request <- paste0("\\b(?:include|give|name|mention|describe|state|identify|explain|discuss|note|provide)",
+                    "(?:[ -]+[a-z0-9]+){0,5}\\s+(?:limitations?|caveats?)\\b")
+  negative <- "\\b(?:not|no|never|without|optional|optionally|may|needn.t|don.t|if|unless|avoid)\\b"
+  any(grepl(request, clauses, perl = TRUE) & !grepl(negative, clauses, perl = TRUE))
+}
+
+# Require a supported, substantive span, never a heading or bare ranking.
+# The judge still decides whether the consequence is specific and grounded.
+review_caveat_span <- function(id, spans, codes) {
+  if (!review_string(id) || !id %in% names(spans) || !codes[[id]] %in% c("supported", "unlinked")) return(FALSE)
+  s <- tolower(spans[[id]])
+  words <- regmatches(s, gregexpr("[a-z]+", s, perl = TRUE))[[1L]]
+  if (length(words) < 3L) return(FALSE)
+  cue <- paste0("\\b(?:limitations?|caveats?|limits?|limited|restrict\\w*|confined|exclud\\w*|omit\\w*|",
+                "only|cannot|can.t|outside|beyond|except|without|lacks?|not|missing|",
+                "requires?|conditional|regardless|ignores?|applies|depends|sensitive)\\b")
+  grepl(cue, s, perl = TRUE)
+}
+
 review_answer <- function(text, facts, question, model, ask, max_tokens, revision) {
   links <- new.env(parent = emptyenv())
   judge <- function(spans) {
     markers <- review_markers(text, spans)
+    required <- review_requests_caveat(question)
+    schema <- if (required) {
+      'Example schema {"s1":["supported",1,2],"s2":["supported","all"],"caveat":"s2","coverage":"supported"}.'
+    } else 'Example schema {"s1":["supported",1,2],"s2":["cause"],"coverage":"supported"}.'
+    coverage_rule <- if (required) paste(
+      'Add a top-level "caveat" field. Give the span ID (such as "s4") that explains',
+      "a specific constraint on interpretation or scope. A result or heading alone fails.",
+      'If absent set both "caveat" and "coverage" to "missing".') else ""
     prompt <- paste(
       "Audit every assertion in each numbered prose span. It may contain several claims.",
       "Only the supplied independent rows and facts can support results. Verify group,",
@@ -349,14 +410,19 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
       "Every supported span needs rows. For differences cite BOTH the leading row and",
       "the row carrying the actual behind_leader amount. For comparisons or overall",
       'scope use ["supported","all"] instead of enumerating rows.',
-      'Example schema {"s1":["supported",1,2],"s2":["cause"],"coverage":"supported"}.',
+      schema,
       "Use only supported, value, subject, direction, units, scope, cause, missing,",
       "unsupported or uncertain. Coverage is supported or missing.",
-      paste("Task", question), paste("Evidence", review_json(facts)),
+      coverage_rule, paste("Task", question), paste("Evidence", review_json(facts)),
       paste("Candidate", review_json(as.list(spans))), sep = "\n")
     links$note <- sprintf(paste("Return one complete JSON object. Include every span and coverage.",
                           "Cite only row indices from 1 to %d."), facts$qualified)
     decode <- function(x) {
+      if (required) {
+        links$caveat <- NULL
+        caveat <- x[["caveat"]]
+        x[["caveat"]] <- NULL
+      }
       if (!setequal(names(x), c(names(spans), "coverage")) ||
           !review_string(x[["coverage"]]) ||
           !x[["coverage"]] %in% c("supported", "missing")) stop("Incomplete review.")
@@ -394,6 +460,7 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
         if (!review_gap_units(spans[[key]], facts, ids)) return("units")
         "supported"
       }, "")
+      if (required && !review_caveat_span(caveat, spans, codes)) x[["coverage"]] <- "missing"
       codes <- c(codes, coverage = x[["coverage"]])
       incomplete <- codes == "unlinked"
       if (any(incomplete) && all(codes %in% c("supported", "unlinked"))) {
@@ -401,6 +468,9 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
                        paste(names(codes)[incomplete], collapse = ", "),
                        "Check their meaning and cite all operands or reject the assertion.")
         stop("Incomplete supporting rows.")
+      }
+      if (required && codes[["coverage"]] == "supported" && codes[[caveat]] == "supported") {
+        links$caveat <- caveat
       }
       codes[incomplete] <- "uncertain"
       codes
@@ -414,6 +484,7 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
   audit$rows <- vapply(audit$id, function(id) {
     if (nzchar(id)) links[[id]] %||% "" else ""
   }, "")
+  if (review_requests_caveat(question)) audit$caveat <- audit$id %in% links$caveat
   audit$revision <- revision
   attr(verdict, "claim_audit") <- audit
   verdict

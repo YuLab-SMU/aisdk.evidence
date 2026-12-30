@@ -604,3 +604,58 @@ test_that("a quoted design coefficient can be restated without licensing measure
   expect_false(review_numbers("The 40% cutoff uses 0.4 times revenue.", facts, 1L,
                               "The last quarterly revenue was 0.4."))
 })
+
+test_that("a parenthesized total must inherit a count unit and hold for every cited group", {
+  f <- review_facts(data.frame(group = c(1, 8, 24), n = c(6, 6, 6),
+                               value = c(5.2, 7.3, 9.7)), 3, "km")
+  check <- function(s, ids = 1:3, question = "Give n valid visits and the mean.", facts = f) {
+    review_numbers(s, facts, ids, question)
+  }
+  text <- "All groups, each with 6 valid visits (18 total)."
+  expect_true(check(text))
+  expect_true(check("Each had 6 valid visits (18 in total)."))
+  expect_false(check(text, c(1, 3)))
+  expect_false(check("Each had 6 valid visits (24 total)."))
+  expect_false(check("Each had 8 valid visits (18 total)."))
+  expect_false(check("Each had 6 clients (18 total)."))
+  expect_false(check("Each had 6 unique clients (18 total).", question = "Report n unique clients."))
+  expect_false(check("The result is 18 km."))
+  expect_false(check(paste(text, "Each had 6 valid visits (8 total).")))
+  expect_false(check(paste(text, "The distance was 18 km.")))
+  f$rows$n <- c(5, 6, 7)
+  expect_false(check(text, facts = f))
+})
+
+test_that("a required caveat needs a real supported span in the same judgment", {
+  skip_if_not("verify_prose" %in% getNamespaceExports("aisdk"))
+  q <- "Use active shops. Discuss one material limitation."
+  expect_true(review_requests_caveat(q))
+  expect_true(review_requests_caveat("Please provide a caveat about selection."))
+  expect_false(review_requests_caveat("Do not include a limitation."))
+  expect_false(review_requests_caveat("Give the price. You may mention limitations."))
+  expect_false(review_requests_caveat("Name a caveat if there is one."))
+  expect_false(review_requests_caveat("The table includes limitations on prices."))
+  f <- review_facts(data.frame(group = c(1, 2), n = 4, value = c(18, 21)), 2, "USD")
+  rate <- function(id, status = "supported", note = "This comparison covers only active shops.") {
+    calls <- 0L
+    ask <- function(...) {
+      calls <<- calls + 1L
+      obj <- list(s1 = list("supported", 2L), s2 = list(status, "all"), coverage = "supported")
+      obj$caveat <- id
+      review_json(obj)
+    }
+    verdict <- review_answer(paste("Group 2 led at 21 USD.", note), f, q, NULL, ask, 500L, "a")
+    expect_equal(calls, 1L)
+    verdict
+  }
+  result <- rate("s2")
+  expect_true(isTRUE(result))
+  expect_equal(attr(result, "claim_audit")$caveat, c(FALSE, TRUE, FALSE))
+  for (bad in list(NULL, "missing", "s1", "s3", "coverage", 2L, list("s2", "s1"))) {
+    failed <- rate(bad)
+    expect_false(isTRUE(failed))
+    expect_equal(utils::tail(attr(failed, "claim_audit")$status, 1), "missing")
+  }
+  expect_false(isTRUE(rate("s2", "cause")))
+  expect_false(isTRUE(rate("s2", note = "Limitation.")))
+})

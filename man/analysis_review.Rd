@@ -77,6 +77,10 @@ translated titles or to allow synonyms. Semantic review still applies.}
 An aisdk delivery review. Keep it live for read-only confirmation.
 The approved audit links span indices to independent row numbers
 and a digest of this revision. Row numbers follow ascending group key.
+For recognized English requests to state a limitation, the logical
+\code{caveat} column marks the supporting span. A missing or ungrounded
+citation prevents approval. Implicit requests and indirect qualifications
+can be misclassified.
 }
 \description{
 Make a fresh policy for one \code{Agent$run_isolated(review = ...)} job. No
