@@ -483,7 +483,7 @@ test_that("a conflicting independent operation blocks matching caption readers",
                           function(...) "# operation: median\nscript", 120)
   expect_identical(attr(ref, "operation"), "median")
   expect_null(review_operation("# operation: mean and other text"))
-  expect_null(review_operation("code\n# operation: sum"))
+  expect_null(review_operation("code\n# operation: sum\nmore code"))
   issue <- review_visual(x$art$plot, ref, "Report median of means", "km",
                          "image", x$ask, 300, "title")
   expect_match(issue, "order of operations")
@@ -512,4 +512,34 @@ test_that("a negated caveat cannot authorize a different positive statistic", {
   expect_true(review_statistic("No mean, sum or count was requested.", q))
   expect_false(review_statistic("A trimmed mean was used, so extreme values are not shown.",
                                "Calculate the winsorized mean."))
+})
+
+test_that("optional metadata cannot replace a reference program or contaminate its retry", {
+  header <- "# operation: sum"
+  block <- "```r\ncompute\n```"
+  expect_null(review_program(header))
+  expect_null(review_program(""))
+  expect_null(review_program(paste(block, block, sep = "\n")))
+  expect_null(review_program(paste("some prose", block, sep = "\n")))
+  expect_identical(review_program(paste(header, block, sep = "\n\n")), "compute\n# operation: sum")
+  expect_identical(review_program(paste(block, header, sep = "\n")), "compute\n# operation: sum")
+  expect_identical(review_program("compute"), "compute")
+  prompts <- character()
+  reader <- function(model, messages, limit) {
+    prompts <<- c(prompts, messages[[1L]]$content)
+    if (length(prompts) == 1L) header else block
+  }
+  calls <- 0L
+  table <- data.frame(group = 1, n = 1L, value = 5)
+  runner <- function(code, data) {
+    calls <<- calls + 1L
+    expect_identical(code, "compute")
+    table
+  }
+  result <- review_reference(table, "Calculate a sum.", NULL, runner, reader, 200)
+  expect_equal(result$value, 5)
+  expect_identical(calls, 1L)
+  expect_length(prompts, 2L)
+  expect_match(prompts[1L], "# operation:")
+  expect_false(grepl("# operation:", prompts[2L]))
 })
