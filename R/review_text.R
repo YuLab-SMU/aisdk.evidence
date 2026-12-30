@@ -9,17 +9,20 @@ review_facts <- function(target, observed, unit) {
   gap_unit <- if (tolower(trimws(unit)) %in% c("%", "percent", "percentage", "per cent",
                                               "\u767e\u5206\u6bd4")) "percentage points" else unit
   list(unit = unit, gap_unit = gap_unit, qualified = nrow(target), observed = observed,
+       operation = attr(target, "operation", exact = TRUE),
        weakest_n = min(target$n), rows = rows)
 }
+
+review_cardinals <- c("zero", "one", "two", "three", "four", "five", "six", "seven", "eight",
+             "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen",
+             "sixteen", "seventeen", "eighteen", "nineteen")
 
 # Match a restated bound only at a comparison in the answer. Adding every
 # number word in the question to the pool of measurements would let, for
 # example, "two decimals" license a fabricated value of 2.
 review_bounds <- function(span, question) {
   if (!grepl("[0-9]", span)) return(span)
-  small <- c("zero", "one", "two", "three", "four", "five", "six", "seven", "eight",
-             "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen",
-             "sixteen", "seventeen", "eighteen", "nineteen")
+  small <- review_cardinals
   operators <- c("(?:>=|\u2265|\\bat least\\b|\\bminimum of\\b|\\bno fewer than\\b)",
                  "(?:<=|\u2264|\\bat most\\b|\\bmaximum of\\b|\\bno more than\\b)")
   suffix <- c("or more|or greater", "or fewer|or less")
@@ -42,6 +45,40 @@ review_bounds <- function(span, question) {
   span
 }
 
+# Compare an explicit total with the sum of per-group n, only when the
+# counting phrase matches the question. A total is not a distinct count.
+review_total <- function(span, question, rows, qualified) {
+  across <- "\\b(?:in total|across (?:all|the|both|these)|overall)\\b"
+  if (!grepl(across, span, ignore.case = TRUE, perl = TRUE)) return(span)
+  # A bound or per-group statement in another clause does not qualify
+  # a total. Preserve its numbers for the ordinary role and value checks.
+  if (grepl(",", span, fixed = TRUE)) {
+    clauses <- strsplit(span, ",", fixed = TRUE)[[1L]]
+    parts <- lapply(clauses, review_total, question, rows, qualified)
+    if (any(vapply(parts, is.null, TRUE))) return(NULL)
+    return(paste(unlist(parts), collapse = ","))
+  }
+  unit <- "\\bn\\s+([a-z]+(?:\\s+[a-z]+){0,4}?)(?=\\s+(?:and|per|by|in|for|with)\\b|[.,;:]|$)"
+  match_unit <- regmatches(question, regexec(unit, question, perl = TRUE, ignore.case = TRUE))[[1L]]
+  if (!length(match_unit) ||
+      grepl("\\b(?:distinct|unique|each|per|at least|at most|minimum|maximum)\\b",
+            span, ignore.case = TRUE, perl = TRUE)) return(span)
+  phrase <- paste(strsplit(match_unit[2L], "\\s+", perl = TRUE)[[1L]], collapse = "\\s+")
+  numeral <- paste0("([0-9]+|", paste(review_cardinals, collapse = "|"), ")")
+  pattern <- paste0("(?<![.0-9-])\\b", numeral, "\\s+", phrase, "\\b")
+  hits <- gregexpr(pattern, span, ignore.case = TRUE, perl = TRUE)
+  found <- regmatches(span, hits)[[1L]]
+  if (!length(found)) return(span)
+  if (nrow(rows) != qualified) return(NULL)
+  for (hit in found) {
+    word <- tolower(sub("\\s+.*$", "", hit, perl = TRUE))
+    amount <- if (word %in% review_cardinals) match(word, review_cardinals) - 1L else as.numeric(word)
+    if (amount != sum(rows$n)) return(NULL)
+  }
+  regmatches(span, hits) <- list(rep(" ", length(found)))
+  span
+}
+
 # Conservative local check of measured numbers. A language model still has
 # to verify the association, comparison, units, meaning and source selection.
 review_numbers <- function(span, facts, ids, question) {
@@ -51,9 +88,11 @@ review_numbers <- function(span, facts, ids, question) {
     unlist(regmatches(s, hits), use.names = FALSE)
   }
   s <- gsub("(?<=[0-9]),(?=[0-9]{3}([^0-9]|$))", "", span, perl = TRUE)
+  rows <- facts$rows[unique(ids), , drop = FALSE]
+  s <- review_total(s, question, rows, facts$qualified)
+  if (is.null(s)) return(FALSE)
   values <- extract(review_bounds(s, question))
   if (!length(values)) return(TRUE)
-  rows <- facts$rows[ids, , drop = FALSE]
   raw <- c(as.character(rows$group), as.character(rows$n), facts$observed,
            facts$qualified, extract(question))
   candidates <- c(rows$value, rows$behind_leader)
@@ -91,8 +130,7 @@ review_gap_units <- function(span, facts, ids) {
 # cited rows that could fit a reported interval, allowing displayed rounding.
 review_interval <- function(span, rows, total) {
   s <- tolower(span)
-  words <- c("one", "two", "three", "four", "five", "six", "seven", "eight",
-             "nine", "ten", "eleven", "twelve")
+  words <- review_cardinals[-1L]
   quantity <- paste0("(all|[0-9]+|", paste(words, collapse = "|"), ")")
   number <- "([+-]?[0-9]+(?:\\.[0-9]+)?)"
   pattern <- paste0("\\b", quantity, "\\s+(?:groups|categories|values|bands|levels|estimates|results|scores)\\b",
@@ -122,8 +160,18 @@ review_interval <- function(span, rows, total) {
 # requests involving both, the semantic judge must check the order of operations.
 review_statistic <- function(span, question) {
   has <- function(rx, text) grepl(rx, text, perl = TRUE, ignore.case = TRUE)
-  if (!has("[0-9]", span) ||
-      has("\\b(?:cannot|no|not|never|instead of|rather than|without)\\b", span)) return(TRUE)
+  if (has("\\b(?:cannot|no|not|never|instead of|rather than|without)\\b", span)) return(TRUE)
+  # Replacing observations in place and reducing the sample size are
+  # distinct operations. Defer mixed and negated instructions to the judge.
+  trim <- "\\btrim(?:s|med|ming)?\\b"
+  replace <- "\\b(?:replac(?:e[ds]?|ing|ement)|winsori[sz](?:e[ds]?|ing|ation))\\b"
+  if (!has("\\b(?:no|not|never|without)\\b", question)) {
+    if (has(replace, question) && !has(trim, question) && has(trim, span) &&
+        !has("\\b(?:discard|remove|drop|exclude|omit)\\w*\\b", question)) return(FALSE)
+    if (has(trim, question) && !has(replace, question) &&
+        has("\\bwinsori[sz]\\w*\\b", span)) return(FALSE)
+  }
+  if (!has("[0-9]", span)) return(TRUE)
   average <- "\\b(?:means?|averag(?:e[ds]?|ing))\\b"
   middle <- "\\b(?:medians?|50th percentile|p50|second quartile)\\b"
   if (has(average, question) == has(middle, question)) return(TRUE)
@@ -220,6 +268,9 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
       "Reject inferred category names and mappings absent from the supplied evidence.",
       "Rebuild the set covered by each collective statement. Check every member against",
       "a stated range. Verify aggregation and weighting even in paraphrases.",
+      "Check number words too. Count distinct groups separately from the sum of n.",
+      "Distinguish removing observations from modifying values in place. Verify each",
+      "method name against the actual operation, even when the stated formula is right.",
       "Match each subject to its own row, n and rank. A rounded gap of zero",
       "does not prove equality. Any tie, equivalence or negligible effect needs evidence.",
       "Reject added causes, inferred exclusions, unsupported generalizations or extra facts.",

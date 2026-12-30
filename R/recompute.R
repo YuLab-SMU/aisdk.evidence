@@ -100,12 +100,25 @@ review_sample <- function(data) {
   data[keep, , drop = FALSE]
 }
 
+# Metadata from the independent program is advisory and closed vocabulary.
+# Only use it to detect conflicts. It can never approve a chart on its own.
+review_operations <- c("mean", "median", "sum", "count", "quantile", "IQR", "SD", "RMS", "other")
+
+review_operation <- function(code) {
+  first <- trimws(strsplit(code, "\n", fixed = TRUE)[[1L]][1L])
+  if (!grepl("^# operation: ", first)) return(NULL)
+  op <- sub("^# operation: ", "", first)
+  if (op %in% review_operations) op
+}
+
 review_reference <- function(data, question, model, runner, ask, max_tokens, sample = NULL) {
   schema <- vapply(data, function(col) {
     paste(class(col)[1L], if (anyNA(col)) "with missing observations" else "")
   }, "")
   prompt <- paste(
     "Independently implement the requested statistic in base R. Return ONLY a complete R script.",
+    "First line: # operation: NAME. Use the LAST operation producing value per group,",
+    "not a preliminary step. Replace NAME with one of", paste(review_operations, collapse = ", "),
     "Read input.csv with read.csv(check.names=FALSE). No packages. No graphics or narrative.",
     "Write result.csv via write.csv(...,row.names=FALSE), columns group,n,value only.",
     "Use the requested category key and eligible sample size. Preserve full precision.",
@@ -121,6 +134,7 @@ review_reference <- function(data, question, model, runner, ask, max_tokens, sam
     tryCatch({
       calculate_on <- function(x) review_table(runner(code, x), c("group", "n", "value"))
       result <- calculate_on(data)
+      attr(result, "operation") <- review_operation(code)
       if (!is.null(sample)) attr(result, "sample") <- calculate_on(sample)
       result
     }, error = function(e) NULL)

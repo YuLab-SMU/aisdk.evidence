@@ -14,8 +14,8 @@ audit_fixture <- function(bias = 0) {
                   plot = audit_plot(), revision = "v1")
   env$programs <- 0L
   env$requests <- list()
-  env$labels <- '{"title":"Mean","axis":"km","labels":["10","20"],"heights":[100,200],"printed":[],"counts":[],"issue":"ok"}'
-  env$caption <- '{"measure":"mean","extra":"none","issue":"ok"}'
+  env$labels <- '{"operation":"mean","title":"Mean","axis":"km","labels":["10","20"],"heights":[100,200],"printed":[],"counts":[],"issue":"ok"}'
+  env$caption <- '{"operation":"mean","measure":"mean","extra":"none","issue":"ok"}'
   env$prose <- '{"s1":["supported",2],"s2":["supported",1,2],"coverage":"supported"}'
   env$answer <- "Group 20 led at 200 km. The gap was 100 km."
   env$ask <- function(model, messages, max_tokens) {
@@ -91,7 +91,7 @@ test_that("matching geometry alone cannot approve a chart", {
   x <- audit_fixture()
   x$caption <- '{"measure":"magnitude","extra":"direction","issue":"title"}'
   expect_match(x$policy$checkpoint(x$ask)$feedback, "title")
-  x$caption <- '{"measure":"mean","extra":"none","issue":"ok"}'
+  x$caption <- '{"operation":"mean","measure":"mean","extra":"none","issue":"ok"}'
   expect_match(x$policy$checkpoint(x$ask)$feedback, "title")
   expect_length(x$requests, 3L)
   expect_error(review_pixels(raw(60), 1), "PNG")
@@ -437,4 +437,67 @@ test_that("validated list markers and equivalent source bounds are not measureme
   expect_match(review_bounds(">=7.5", question), "7.5", fixed = TRUE)
   expect_length(review_markers("1. A\n3. B", c(s1 = "1.", s2 = "A", s3 = "3.", s4 = "B")), 0)
   expect_length(review_markers("A. 1. B. 2.", c(s1 = "A.", s2 = "1.", s3 = "B.", s4 = "2.")), 0)
+})
+
+test_that("the image and specification readers agree on any named final aggregation", {
+  x <- audit_fixture()
+  x$labels <- sub('"operation":"mean"', '"operation":"median"', x$labels)
+  x$labels <- sub('"title":"Mean"', '"title":"Median"', x$labels)
+  task <- "For the scores report the mean of subgroup medians."
+  read <- function() review_visual(x$art$plot, x$art$table[2:1, ], task, "km",
+                                   "image", x$ask, 300, "title")
+  expect_match(read(), "order of operations")
+  expect_false(grepl(task, x$requests[[1]][[1]]$content[[1]]$text, fixed = TRUE))
+  expect_match(x$requests[[2]][[1]]$content, "outermost")
+  x$labels <- sub('"operation":"median"', '"operation":"mean"', x$labels)
+  x$labels <- sub('"title":"Median"', '"title":"Mean of medians"', x$labels)
+  expect_null(read())
+  x$labels <- sub('"operation":"mean"', '"operation":"none"', x$labels)
+  x$labels <- sub('"title":"Mean of medians"', '"title":"Subgroup scores"', x$labels)
+  expect_null(read())
+  x$caption <- '{"operation":false,"measure":"distance","extra":"none","issue":"ok"}'
+  expect_error(read(), "operation")
+})
+
+test_that("an overall count needs its counting unit and all rows", {
+  facts <- review_facts(data.frame(group = c(9, 12), value = c(16, 22), n = c(3, 5)), 2, "m")
+  count <- function(span, ids = 1:2) {
+    review_numbers(span, facts, ids, "Give n valid records and the maximum distance.")
+  }
+  expect_true(count("There were 8 valid records in total."))
+  expect_true(count("Eight valid records qualified across both groups."))
+  expect_false(count("Two valid records qualified across both groups."))
+  expect_false(count("There were 2 valid records in total."))
+  expect_false(count("There were 8 valid records in total.", 2L))
+  expect_false(count("There were 8 valid records in total and 19 m."))
+  expect_false(count("8 m in total."))
+  expect_true(count("At least 3 valid records per group across both groups."))
+})
+
+test_that("a conflicting independent operation blocks matching caption readers", {
+  x <- audit_fixture()
+  target <- x$art$table[2:1, ]
+  runner <- function(code, data) target
+  ref <- review_reference(x$raw, "Report median of means", "reader", runner,
+                          function(...) "# operation: median\nscript", 120)
+  expect_identical(attr(ref, "operation"), "median")
+  expect_null(review_operation("# operation: mean and other text"))
+  expect_null(review_operation("code\n# operation: sum"))
+  issue <- review_visual(x$art$plot, ref, "Report median of means", "km",
+                         "image", x$ask, 300, "title")
+  expect_match(issue, "order of operations")
+  expect_false(grepl("operation: median", x$requests[[1]][[1]]$content[[1]]$text, fixed = TRUE))
+  z <- review_facts(target, 2L, "km")
+  q <- "Report n complete cases and the value."
+  expect_false(review_numbers("Two complete cases across both arms, minimum one per arm.", z, 1:2, q))
+  expect_true(review_numbers("Three complete cases across both arms, minimum one per arm.", z, 1:2, q))
+})
+
+test_that("method names must respect how the sample changed", {
+  task <- "Winsorize both tails and calculate mean height."
+  expect_false(review_statistic("The trimmed mean is 14 m.", task))
+  expect_true(review_statistic("The observations were not trimmed.", task))
+  expect_true(review_statistic("The winsorized mean was 14 m.", task))
+  expect_false(review_statistic("The series was winsorised.", "Trim both tails."))
+  expect_true(review_statistic("A trimmed average of 3 m.", "Replace missing heights then trim both tails."))
 })

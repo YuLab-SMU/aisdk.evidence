@@ -176,7 +176,7 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
               "selection or calculation rule from the request and what it limits the comparison to.",
               "State only that scope. Do not infer actual exclusions, assumptions, effects or causes.",
               "Use the exact group keys alone. Do not supply unprovided names for codes.",
-              "No extra summary paragraph, unrequested ranges or additional comparisons.",
+              "Plain prose only. No data dump, optional totals, ranges or extra comparisons.",
               "Keep the requested statistic. Bind each count to its own row and counting unit.",
               "Rows follow rank, with ties preserved. Use n and value from the SAME object.",
               cache$display, "Revision", revision, sep = "\n")
@@ -209,11 +209,12 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
     "In R use split/lapply, return NULL for ineligible groups and combine via do.call(rbind,...).",
     "Use a data.frame z with three columns in this exact order:", paste(columns, collapse = ","),
     "Sort z by key before BOTH outputs. Use write.csv with row.names=FALSE. Keep full precision.",
-    "Use print(z). Base R pattern (supply filename, title, unit):",
+    "Strip names from scalar estimates. Use print(z). Base R pattern (supply filename, title, unit):",
     "z <- z[order(z[[1]]),]; png(file,width=950,height=620,pointsize=17); par(mar=c(5,6,4,2));",
     'barplot(z[[3]],names.arg=z[[1]],col="steelblue",border=NA,las=1,main=title,ylab=unit); dev.off().',
     "Omit extra axes and annotations unless required.",
-    if (literal_title) "Title: copy a short measure from the task. Avoid restating multi-step formulas.")
+    if (literal_title) paste("For the title, copy a short subject phrase verbatim.",
+                             "Omit method names unless requested. Never label a bar by an intermediate statistic."))
   pending <- function() if (is.null(cache$target)) 3L else 2L
   getExportedValue("aisdk", "delivery_review")(checkpoint, verify, confirm,
     instructions = guidance, checkpoint_calls = pending)
