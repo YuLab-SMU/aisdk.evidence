@@ -1,0 +1,198 @@
+audit_plot <- function(a = 100, b = 200, edge = FALSE) {
+  im <- array(1, c(300L, 300L, 3L))
+  im[(251 - a):250, 35:105, 1:2] <- .3
+  im[(251 - b):250, 160:230, 1:2] <- .3
+  if (edge) im[1, 1, ] <- 0
+  png::writePNG(im)
+}
+
+audit_fixture <- function(bias = 0) {
+  skip_if_not("delivery_review" %in% getNamespaceExports("aisdk"))
+  env <- new.env(parent = emptyenv())
+  env$raw <- data.frame(group = c(10, 20, 10), score = c(137, 200, 63))
+  env$art <- list(table = data.frame(group = c(20, 10), n = c(1, 2), value = c(200, 100)),
+                  plot = audit_plot(), revision = "v1")
+  env$programs <- 0L
+  env$requests <- list()
+  env$labels <- '{"title":"Mean","axis":"km","labels":["10","20"],"heights":[100,200],"printed":[],"counts":[],"issue":"ok"}'
+  env$caption <- '{"measure":"mean","extra":"none","issue":"ok"}'
+  env$prose <- '{"s1":["supported",2],"s2":["supported",1,2],"coverage":"supported"}'
+  env$answer <- "Group 20 led at 200 km. The gap was 100 km."
+  env$ask <- function(model, messages, max_tokens) {
+    env$requests <- c(env$requests, list(messages))
+    switch(model, code = "compute", image = env$labels, title = env$caption, text = env$prose)
+  }
+  run <- function(code, data) {
+    env$programs <- env$programs + 1L
+    stopifnot(code == "compute", identical(data, env$raw))
+    x <- split(data$score, data$group)
+    offset <- bias[min(env$programs, length(bias))]
+    data.frame(group = as.numeric(names(x)), n = lengths(x), value = vapply(x, mean, 1) + offset)
+  }
+  env$policy <- analysis_review(function() env$raw, "Compare mean scores in km.",
+    function() env$art, "code", run, "km", vision = "image", judge = "text", caption = "title")
+  env
+}
+
+test_that("an independent computation sees only schema and runs once across artifact fixes", {
+  x <- audit_fixture()
+  read <- x$policy$checkpoint
+  expect_null(read(NULL))
+  art <- x$art
+  x$art <- NULL
+  expect_null(read(x$ask))
+  x$art <- art
+  x$art$table$value[1] <- 180
+  expect_match(read(x$ask)$feedback, "measurements")
+  expect_length(x$requests, 2)
+  prompt <- x$requests[[1]][[1]]$content
+  expect_match(prompt, "score")
+  expect_false(grepl("137|180|200|v1", prompt))
+  x$art$table$n[1] <- 4
+  expect_match(read(x$ask)$feedback, "Counts")
+  x$art$table$group[1] <- 30
+  expect_match(read(x$ask)$feedback, "keys")
+  x$art <- art
+  x$art$plot <- audit_plot(200, 100)
+  expect_match(read(x$ask)$feedback, "heights")
+  x$art$plot <- audit_plot(edge = TRUE)
+  expect_match(read(x$ask)$feedback, "margin")
+  x$art <- art
+  note <- read(x$ask)
+  expect_match(note, "behind_leader")
+  expect_identical(read(NULL), note)
+  expect_equal(x$programs, 2L)
+  expect_length(x$requests, 4L)
+  expect_false(grepl("200", x$requests[[3]][[1]]$content[[1]]$text))
+  expect_false(x$policy$confirm(x$answer))
+  result <- x$policy$verify(x$answer, x$ask)
+  expect_true(isTRUE(result))
+  expect_identical(x$policy$confirm(x$answer), result)
+  expect_identical(attr(result, "claim_audit")$rows, c("2", "1,2", ""))
+  expect_false(x$policy$confirm(paste(x$answer, "Extra.")))
+  x$art$plot <- audit_plot(101, 200)
+  expect_false(x$policy$confirm(x$answer))
+  x$art <- art
+  x$art$revision <- "v2"
+  expect_false(x$policy$confirm(x$answer))
+  expect_false(identical(read(x$ask), note))
+  expect_false(x$policy$confirm(x$answer))
+  x$raw$score[1] <- 0
+  expect_error(read(NULL), "Source changed")
+})
+
+test_that("matching geometry alone cannot approve a chart", {
+  x <- audit_fixture()
+  x$labels <- sub('"10","20"', '"20","10"', x$labels)
+  expect_match(x$policy$checkpoint(x$ask)$feedback, "label")
+  x <- audit_fixture()
+  x$labels <- sub('100,200', '50,100', x$labels)
+  expect_match(x$policy$checkpoint(x$ask)$feedback, "linear scale")
+  x <- audit_fixture()
+  x$caption <- '{"measure":"magnitude","extra":"direction","issue":"title"}'
+  expect_match(x$policy$checkpoint(x$ask)$feedback, "title")
+  x$caption <- '{"measure":"mean","extra":"none","issue":"ok"}'
+  expect_match(x$policy$checkpoint(x$ask)$feedback, "title")
+  expect_length(x$requests, 3L)
+  expect_error(review_pixels(raw(60), 1), "PNG")
+  expect_error(docker_reference("untrusted:latest"), "pinned")
+  expect_error(docker_reference(paste0("sha256:", strrep("0", 64)), 0), "timeout")
+})
+
+test_that("prose needs complete coverage and independent support for every span", {
+  x <- audit_fixture()
+  expect_type(x$policy$checkpoint(x$ask), "character")
+  check <- function(text = x$answer) x$policy$verify(text, x$ask)
+  expect_false(isTRUE(check(sub("200", "210", x$answer))))
+  expect_false(isTRUE(check(sub("100", "119", x$answer))))
+  expect_false(isTRUE(check(sub("200", "-200", x$answer))))
+  x$prose <- '{"s1":["supported",2],"s2":["cause"],"coverage":"supported"}'
+  expect_false(isTRUE(check("Group 20 led at 200 km. Training caused the gap.")))
+  x$prose <- '{"s1":["supported",2],"s2":["supported",1,2],"coverage":"missing"}'
+  expect_false(isTRUE(check()))
+  x$prose <- '{"s1":["supported",2],"s2":["supported"],"coverage":"supported"}'
+  expect_false(isTRUE(check()))
+  x$prose <- '{"s1":["supported",2],"coverage":"supported"}'
+  expect_error(check(), "Incomplete")
+  x$prose <- '{"s1":["supported",3],"s2":["cause"],"coverage":"supported"}'
+  expect_error(check(), "Unknown evidence")
+  x$prose <- '{"s1":["supported",2],"s2":["cause"],"coverage":"supported"}{}'
+  expect_error(check())
+  expect_false(x$policy$confirm(x$answer))
+})
+
+test_that("unusable calculations and invalid JSON have bounded independent retries", {
+  n <- 0L
+  run <- function(...) {
+    n <<- n + 1L
+    stop("private error")
+  }
+  ask <- function(model, messages, max_tokens) {
+    expect_false(grepl("private error", messages[[1]]$content))
+    "compute"
+  }
+  expect_error(review_reference(data.frame(x = 1), "Mean", "code", run, ask, 10), "unavailable")
+  expect_equal(n, 2L)
+  retry <- function(model, messages, max_tokens) {
+    if (length(messages) == 1L) return('{"issue":"ok"}{"issue":"title"}')
+    '{"issue":"title"}'
+  }
+  expect_identical(review_object(retry, "reader", "read", 75)$issue, "title")
+})
+
+test_that("the reviewer can replace a malformed row reference once, without retrying a rejection", {
+  x <- audit_fixture()
+  expect_type(x$policy$checkpoint(x$ask), "character")
+  n <- 0L
+  ask <- function(model, messages, max_tokens) {
+    n <<- n + 1L
+    if (n == 1L) return('{"s1":["supported",3],"s2":["supported",2],"coverage":"supported"}')
+    '{"s1":["supported",2],"s2":["supported","all"],"coverage":"supported"}'
+  }
+  result <- x$policy$verify(x$answer, ask)
+  expect_true(isTRUE(result))
+  expect_identical(n, 2L)
+  expect_identical(attr(result, "claim_audit")$rows[2], "1,2")
+  x$prose <- '{"s1":["cause"],"s2":["supported",1,2],"coverage":"supported"}'
+  before <- length(x$requests)
+  expect_false(isTRUE(x$policy$verify(x$answer, x$ask)))
+  expect_length(x$requests, before + 1L)
+})
+
+test_that("a difference of percentages has a distinct unit", {
+  target <- data.frame(group = c("one", "two"), n = c(15L, 24L), value = c(11.4, 19.52))
+  for (unit in c("percent", "%", "Percentage")) {
+    facts <- review_facts(target, 2L, unit)
+    expect_identical(facts$gap_unit, "percentage points")
+    expect_false(review_gap_units("8.12 percent", facts, 1:2))
+    expect_false(review_gap_units("8.12%", facts, 1:2))
+    expect_true(review_gap_units("19.52%, up by 8.12 percentage points", facts, 1:2))
+  }
+  expect_identical(review_facts(target, 2L, "km")$gap_unit, "km")
+})
+
+test_that("the chart cannot label a correct bar with an incorrect measurement or count", {
+  expect_true(review_annotations(list("8.1", "4.32"), c(8.06, 4.319)))
+  expect_false(review_annotations(list("8.10", "4.32"), c(8.06, 4.319)))
+  expect_false(review_annotations(list("8.10"), c(8.10, 4.319)))
+  expect_false(review_annotations(list("4", "3"), c(4, 3.4), counts = TRUE))
+  x <- audit_fixture()
+  x$labels <- sub('"counts":[]', '"counts":["1","2"]', x$labels, fixed = TRUE)
+  expect_match(x$policy$checkpoint(x$ask)$feedback, "sample sizes")
+})
+
+test_that("a disputed calculation requires independent agreement without revealing either answer", {
+  x <- audit_fixture(c(40, 0, 0))
+  expect_type(x$policy$checkpoint(x$ask), "character")
+  expect_equal(x$programs, 3L)
+  for (i in 1:3) expect_false(grepl("137|200|240", x$requests[[i]][[1]]$content))
+  v <- x$policy$verify(x$answer, x$ask)
+  expect_true(isTRUE(v))
+  expect_true(all(attr(v, "claim_audit")$calculations == 3L))
+  x <- audit_fixture(c(40, 0, 60))
+  expect_error(x$policy$checkpoint(x$ask), "disagree")
+  expect_false(x$policy$confirm(x$answer))
+  x <- audit_fixture(c(40, 0, 40))
+  expect_match(x$policy$checkpoint(x$ask)$feedback, "measurements")
+  expect_null(tryCatch(x$policy$verify(x$answer, x$ask), error = function(e) NULL))
+})

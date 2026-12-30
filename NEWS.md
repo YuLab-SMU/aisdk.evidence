@@ -1,3 +1,10 @@
+# aisdk.evidence (development version)
+
+* `analysis_review()` compares grouped results with a separately generated
+  R calculation, checks a rendered bar chart and audits free prose before
+  delivery. `docker_reference()` executes reference programs in a disposable
+  offline container. This workflow is separate from capR disclosure controls.
+
 # aisdk.evidence 0.1.0
 
 * First release. Bridges the `capR` evidence runtime into the `aisdk`

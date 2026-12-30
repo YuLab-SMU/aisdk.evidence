@@ -1,0 +1,154 @@
+#' Independently recompute a grouped analysis before delivery
+#'
+#' Make a fresh policy for one `Agent$run_isolated(review = ...)` job. No
+#' expected results or prewritten claims are needed. The reference model
+#' sees the question and column schema only. A host runner applies its R
+#' program to a separate copy of the source. A fresh vision call reads the
+#' actual image without the table. A separate text call compares every
+#' sentence with the independent rows. These requests share the worker's
+#' model budget and deadline. Allow at least four extra calls.
+#'
+#' @param data Original data frame, or a function reading it afresh. Supply
+#'   an immutable snapshot or a trusted reader outside the worker sandbox.
+#' @param question One self-contained analysis request including the prose
+#'   requirements, column meanings, statistic and counting unit.
+#' @param artifacts Trusted zero-argument callback. Return NULL while pending,
+#'   a list with just a fixed `feedback` instruction on a correctable failure,
+#'   or a list with `table` (data frame), `plot` (raw PNG) and `revision`
+#'   (string identifying the inputs, script and outputs). Read current,
+#'   bounded artifacts, never evaluate worker code. If reproducibility is
+#'   required, check clean replay here in another disposable sandbox.
+#' @param model A language model for the independent program.
+#' @param runner A trusted function of code and data returning the computed
+#'   data frame. Use [docker_reference()] or equivalent isolation.
+#' @param unit Display unit for the plotted statistic.
+#' @param group Name of the input group column, or NULL for derived groups.
+#' @param columns Three worker columns for key, sample count and value.
+#' @param tolerance Maximum absolute numerical error divided by the larger
+#'   of one and the absolute reference value.
+#' @param vision,caption,judge Models for reading the PNG, checking its caption and auditing prose.
+#' @param referee Optional model for resolving numerical disagreements. On
+#'   first disagreement, generate a new calculation without disclosing
+#'   either answer. If the two references disagree, a third must match
+#'   one of them. A worker vote alone cannot settle a disagreement.
+#' @param max_tokens Output token limits for code, vision and prose.
+#' @details Supports up to 100 positive measurements in separate solid
+#'   vertical bars on white, ordered by ascending key. Require a descriptive
+#'   title, category labels, linear zero baseline and units. Evidence must
+#'   fit the worker checkpoint (8192 characters). Only use non-sensitive
+#'   data suitable for the selected models. The plot, aggregate evidence,
+#'   prose, schema and question may leave the host. Model agreement cannot
+#'   prove a method correct. The two calculations may share a misconception.
+#'   Unsupported designs and ambiguous reviews can block delivery.
+#' @return An aisdk delivery review. Keep it live for read-only confirmation.
+#'   The approved audit links span indices to independent row numbers
+#'   and a digest of this revision. Row numbers follow ascending group key.
+#' @export
+analysis_review <- function(data, question, artifacts, model, runner, unit, group = "group",
+                            columns = c("group", "n", "value"), tolerance = 1e-7,
+                            vision = model, judge = model, caption = judge,
+                            max_tokens = c(3000L, 1400L, 1800L), referee = model) {
+  if (!all(c("delivery_review", "verify_prose") %in% getNamespaceExports("aisdk")) ||
+      !"instructions" %in% names(formals(getExportedValue("aisdk", "delivery_review")))) {
+    stop("Update aisdk to a version with delivery_review() and verify_prose().")
+  }
+  if (!is.function(artifacts) || !is.function(runner) || !review_string(question) ||
+      !review_string(unit) || !is.character(columns) || length(columns) != 3L ||
+      anyDuplicated(columns) || anyNA(columns) || any(!nzchar(columns)) ||
+      !is.numeric(tolerance) || length(tolerance) != 1L || !is.finite(tolerance) ||
+      tolerance < 0 || !is.numeric(max_tokens) || length(max_tokens) != 3L ||
+      any(!is.finite(max_tokens) | max_tokens <= 0 | max_tokens != floor(max_tokens))) {
+    stop("Invalid analysis review settings.")
+  }
+  force(model)
+  force(vision)
+  force(judge)
+  force(caption)
+  force(referee)
+  source_data <- if (is.function(data)) data else function() data
+  raw <- source_data()
+  if (!is.data.frame(raw) || !nrow(raw) || anyDuplicated(names(raw)) ||
+      (!is.null(group) && (!review_string(group) || !group %in% names(raw)))) {
+    stop("Supply a nonempty source with a known group column or set group = NULL.")
+  }
+  original <- review_hash(raw)
+  groups <- if (!is.null(group)) unique(as.character(raw[[group]]))
+  observed <- if (!is.null(group)) sum(!is.na(groups)) else NA_integer_
+  cache <- new.env(parent = emptyenv())
+  checkpoint <- function(ask) {
+    if (!identical(review_hash(source_data()), original)) stop("Source changed.")
+    item <- artifacts()
+    if (is.null(item) || identical(names(item), "feedback")) return(item)
+    if (!is.list(item) || !review_string(item[["revision"]]) ||
+        !is.raw(item[["plot"]]) || length(item[["plot"]]) > 2000000L) {
+      stop("Missing artifact revision or invalid PNG.")
+    }
+    actual <- tryCatch(review_table(item[["table"]], columns), error = function(e) NULL)
+    if (is.null(actual)) return(list(feedback = "Check the key, count and value columns for missing, duplicate or invalid entries."))
+    if (is.null(cache$target)) {
+      if (is.null(ask)) return(NULL)
+      resolve <- function(reader, instruction) {
+        review_reference(raw, paste(question, instruction), reader, runner, ask, max_tokens[1L])
+      }
+      target <- resolve(model, "")
+      cache$calculations <- 1L
+      if (!is.null(review_mismatch(actual, target, tolerance))) {
+        second <- resolve(referee, paste("Build eligible records explicitly before summarizing.",
+                                         "Check the unit counted and every eligibility boundary."))
+        cache$calculations <- 2L
+        if (!is.null(review_mismatch(second, target, tolerance))) {
+          third <- resolve(referee, paste("Implement from first principles with explicit loops.",
+                                          "Verify each filter and the units of intermediate results."))
+          cache$calculations <- 3L
+          if (is.null(review_mismatch(third, second, tolerance))) {
+            target <- second
+          } else if (!is.null(review_mismatch(third, target, tolerance))) {
+            stop("Independent calculations disagree.")
+          }
+        }
+      }
+      if (any(target$value <= 0) || (!is.null(group) && !all(as.character(target$group) %in% groups))) {
+        stop("Reference outside the supported design.")
+      }
+      cache$facts <- review_facts(target, observed, unit)
+      cache$target <- target
+    }
+    difference <- review_mismatch(actual, cache$target, tolerance)
+    if (!is.null(difference)) return(list(feedback = difference))
+    revision <- review_hash(list(original, question, cache$facts, item[["revision"]],
+                                 item[["table"]], item[["plot"]]))
+    if (!identical(revision, cache$revision)) {
+      if (is.null(ask)) return(NULL)
+      cache$approved <- NULL
+      issue <- review_visual(item[["plot"]], cache$target, question, unit, vision, ask, max_tokens[2L], caption)
+      cache$evidence <- if (is.null(issue)) {
+        paste("The host verified the table and rendered chart by independent calculation.",
+              "All file work is finished. Answer in short sentences. Limit caveats to design facts.",
+              "Use gap_unit for differences from the leader. Never infer unmeasured causes or directions.",
+              review_json(cache$facts), "Revision", revision, sep = "\n")
+      } else list(feedback = issue)
+      cache$revision <- revision
+    }
+    cache$evidence
+  }
+  verify <- function(text, ask) {
+    cache$approved <- NULL
+    if (!review_string(checkpoint(NULL))) stop("Evidence unavailable.")
+    result <- review_answer(text, cache$facts, question, judge, ask, max_tokens[3L], cache$revision)
+    attr(result, "claim_audit")$calculations <- cache$calculations
+    if (isTRUE(result)) cache$approved <- list(text = review_hash(text), verdict = result)
+    result
+  }
+  confirm <- function(text) {
+    if (is.null(cache$approved) || !identical(cache$approved$text, review_hash(text)) ||
+        !review_string(checkpoint(NULL))) return(FALSE)
+    cache$approved$verdict
+  }
+  guidance <- paste(
+    "The host will inspect your artifacts automatically, then ask for a separate conclusion.",
+    "Leave at least five calls for this. Inspect inputs briefly, then write and run the entire script.",
+    "Use these three column headers in order with no row names:", paste(columns, collapse = ","),
+    "Use separate solid columns in ascending key order, plain horizontal keys, zero baseline,",
+    "an accurate short title and visible units. Apply the same eligibility rule to both outputs.")
+  getExportedValue("aisdk", "delivery_review")(checkpoint, verify, confirm, instructions = guidance)
+}

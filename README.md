@@ -147,3 +147,46 @@ Part of the aisdk family: `main` keeps `Remotes:` for development; CRAN
 snapshots are cut to a `cran` branch (see the family `AGENTS.md`). This
 package never modifies aisdk core or other satellites — it only registers
 into the extension seams core already exposes.
+
+## Review an analysis before delivery
+
+For a grouped analysis, provide a question, a trusted original data reader
+and a callback that collects the current outputs. The callback returns
+`NULL` until the outputs exist. Afterwards it supplies a data frame with
+columns `group`, `n`, `value`, raw PNG bytes and a revision identifying the
+inputs, script and outputs. Enforce any required clean replay there.
+The worker should have access only to its own disposable workspace.
+
+```r
+policy <- analysis_review(
+  data = read_original, question = request, artifacts = read_current_outputs,
+  runner = docker_reference(local_image_id), model = independent_model,
+  vision = vision_model, caption = caption_model, judge = text_model,
+  unit = "km"
+)
+result <- analyst$run_isolated(
+  request, allowed_tools = "terminal", review = policy,
+  max_turns = 12, max_tool_calls = 28, max_tokens = 3200, timeout = 300,
+  recover = TRUE
+)
+if (identical(result$task_state$status, "completed")) {
+  print(result$task_state$details$claim_audit)
+  cat(result$text)
+}
+```
+
+Use a fresh policy per task. The model generating a new R calculation sees
+the schema and question. Its code runs on the source in a separate offline
+container. A host comparison covers every key, count and value. For solid
+positive bars on white, pixel checks compare heights and baseline. The
+vision model transcribes the chart without the expected rows. A separate
+request checks the caption. The worker can revise rejected artifacts while
+tools are open. Once checks pass, it writes its own conclusion without
+tools. Every span needs supporting row IDs and the report must address the
+question. Invalid or outdated approvals prevent release.
+
+These checks can miss shared reasoning errors or misread a chart. Review
+costs count toward the same budget. Use only data suitable for the models
+and a trusted sandbox image. This opt-in workflow sends the task, schema,
+aggregates, chart and prose to models and does not apply capR redaction.
+See `?analysis_review` for the supported design and limits.
