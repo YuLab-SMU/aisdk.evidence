@@ -578,3 +578,23 @@ test_that("a design threshold cannot certify the quality of a result", {
   expect_false(isTRUE(x$policy$verify(suspect, x$ask)))
   expect_false(x$policy$confirm(suspect))
 })
+
+test_that("a quoted design coefficient can be restated without licensing measured percentages", {
+  facts <- review_facts(data.frame(group = 91, n = 62, value = 106), 1L, "items")
+  q <- "Sample floor(0.075 times the frame size) entries."
+  ok <- function(s) review_numbers(s, facts, 1L, q)
+  expect_true(ok("The 7.5% sampling rule uses floor(0.075 * size)."))
+  expect_true(ok("The 7.50 percent parameter means 0.075 times size."))
+  expect_false(ok("The 7.51% rule uses 0.075 * size."))
+  expect_false(ok("The 7.5% sampling rule was applied."))
+  expect_false(ok("The observed 7.5% growth factor followed the 0.075 * size rule."))
+  expect_false(ok("7.5% of respondents participated under the 0.075 * size rule."))
+  expect_false(ok("The 7.5% rule uses 0.075 * size and produced a 7.5% gain."))
+  expect_false(ok("The 7.5% threshold is justified by a score of 0.075."))
+  expect_false(ok("The 7.5% rule uses 0.075 * size and guarantees a 93% response."))
+  expect_false(ok("The 7.5% rule uses 0.75 * size."))
+  expect_true(review_numbers("The 40% cutoff uses 0.4 \u00d7 the baseline.", facts, 1L,
+                             "Use 0.4 times the baseline."))
+  expect_false(review_numbers("The 40% cutoff uses 0.4 times revenue.", facts, 1L,
+                              "The last quarterly revenue was 0.4."))
+})

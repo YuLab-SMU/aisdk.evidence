@@ -79,6 +79,33 @@ review_total <- function(span, question, rows, qualified) {
   span
 }
 
+# A percentage naming a design parameter can restate a multiplier.
+# Require the same explicit coefficient in both the source and the span.
+# Match decimal digits exactly. Never add percentages to the general
+# measurement pool or remove them from the text sent to the judge.
+review_parameter_rates <- function(span, question) {
+  if (!grepl("%|percent", span, ignore.case = TRUE)) return(span)
+  factors <- function(text) {
+    pattern <- "(?<![[:alnum:]_.+-])0\\.[0-9]+(?=\\s*(?:[*\u00d7]|times\\b))"
+    regmatches(text, gregexpr(pattern, text, perl = TRUE, ignore.case = TRUE))[[1L]]
+  }
+  shared <- intersect(factors(span), factors(question))
+  if (!length(shared)) return(span)
+  # Shift the decimal point two places to convert a fraction to percent.
+  digits <- paste0(sub("^0\\.", "", shared), "00")
+  pct <- paste0(as.integer(substr(digits, 1L, 2L)), ".", substring(digits, 3L))
+  normalize <- function(x) sub("\\.$", "", sub("(\\.[0-9]*?)0+$", "\\1", x, perl = TRUE))
+  valid <- normalize(pct)
+  pattern <- paste0("(?<![[:alnum:]_.+-])[0-9]+(?:\\.[0-9]+)?\\s*(?:%|percent\\b)",
+                    "(?=(?:[ -]+[a-z]+){0,2}[ -]+(?:rule|parameter|threshold|cutoff)\\b)")
+  hits <- gregexpr(pattern, span, ignore.case = TRUE, perl = TRUE)
+  words <- regmatches(span, hits)[[1L]]
+  values <- sub("[^0-9.].*$", "", words)
+  words[normalize(values) %in% valid] <- " "
+  regmatches(span, hits) <- list(words)
+  span
+}
+
 # Conservative local check of measured numbers. A language model still has
 # to verify the association, comparison, units, meaning and source selection.
 review_numbers <- function(span, facts, ids, question) {
@@ -91,6 +118,7 @@ review_numbers <- function(span, facts, ids, question) {
   rows <- facts$rows[unique(ids), , drop = FALSE]
   s <- review_total(s, question, rows, facts$qualified)
   if (is.null(s)) return(FALSE)
+  s <- review_parameter_rates(s, question)
   values <- extract(review_bounds(s, question))
   if (!length(values)) return(TRUE)
   raw <- c(as.character(rows$group), as.character(rows$n), facts$observed,
@@ -294,13 +322,16 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
       "Reject inferred category names and mappings absent from the supplied evidence.",
       "Rebuild the set covered by each collective statement. Check every member against",
       "a stated range. Verify aggregation and weighting even in paraphrases.",
-      "Check number words too. Count distinct groups separately from the sum of n.",
+      "Check number words and the unit of n. Distinguish a group, its members and",
+      "the observations within each member. Check examples in parentheses too.",
+      "A group total is not the count for one member or the number of groups.",
       "Distinguish removing observations from modifying values in place. Verify each",
       "method name against the actual operation, even when the stated formula is right.",
       "Match each subject to its own row, n and rank. A rounded gap of zero",
       "does not prove equality. Any tie, equivalence or negligible effect needs evidence.",
       "Reject added causes, inferred exclusions, unsupported generalizations or extra facts.",
-      "A limitation can restrict the scope to a stated design property or observed fact.",
+      "Accept direct consequences of the stated design, including which observations",
+      "receive equal weight and which conditions define the comparison.",
       "An eligibility threshold establishes scope only. Reject claims of adequate precision,",
       "reliability, robustness or actual exclusions without independent supporting evidence.",
       "Treat each claim about a real path, hidden process or necessary premise as unsupported",
