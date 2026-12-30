@@ -1,5 +1,9 @@
 # aisdk.evidence (development version)
 
+* `analysis_review()` budgets for independent calculation, plot review,
+  drafting and one verified correction. It supplies a bounded schema and
+  checks explicit sample counts, simple rank statements, unsupported
+  premises and unusually small plot labels before release.
 * `analysis_review()` compares grouped results with a separately generated
   R calculation, checks a rendered bar chart and audits free prose before
   delivery. `docker_reference()` executes reference programs in a disposable

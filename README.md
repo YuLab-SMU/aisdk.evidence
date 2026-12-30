@@ -190,3 +190,17 @@ costs count toward the same budget. Use only data suitable for the models
 and a trusted sandbox image. This opt-in workflow sends the task, schema,
 aggregates, chart and prose to models and does not apply capR redaction.
 See `?analysis_review` for the supported design and limits.
+
+The policy needs a version of aisdk with the `checkpoint_calls` argument
+to `delivery_review()`. With a 12-call limit the initial allocation leaves
+five calls for work, three for reference code and the two chart checks,
+and four for writing, approval, correction and a final check. A second
+reference or repeated image check consumes work capacity. Finishing early
+saves calls. If the next checks cannot fit, work stops without publishing
+an unchecked answer. The task details include `report_reserve`, `draft_call`
+and `first_review_call` when reached.
+
+A short source schema can save a header inspection. Only simple column
+names are included in the worker hint. The English-language checks for
+counts, rank and unstated premises complement semantic review. They do
+not parse all prose or establish causal or statistical significance.

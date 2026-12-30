@@ -331,3 +331,45 @@ test_that("a judge cannot license new chart subjects outside a literal request",
   expect_match(issue, "title")
   expect_length(x$requests, 4L)
 })
+
+test_that("the artifact estimate reflects cached work and fits the instruction limit", {
+  x <- audit_fixture()
+  expect_equal(x$policy$checkpoint_calls(), 3L)
+  expect_match(x$policy$instructions, "group,score")
+  expect_type(x$policy$checkpoint(x$ask), "character")
+  expect_equal(x$policy$checkpoint_calls(), 2L)
+  names(x$raw)[2L] <- "untrusted\nmessage"
+  p <- analysis_review(x$raw, "Compare means", function() NULL, "code",
+                       function(...) NULL, "kg")
+  expect_false(grepl("untrusted", p$instructions))
+})
+
+test_that("a coincidental matching number cannot certify an explicit role", {
+  x <- audit_fixture()
+  expect_type(x$policy$checkpoint(x$ask), "character")
+  check <- function(text) {
+    x$prose <- '{"s1":["supported","all"],"coverage":"supported"}'
+    v <- x$policy$verify(text, x$ask)
+    attr(v, "claim_audit")$status[1L]
+  }
+  expect_equal(check("Group 10 led at 100 km."), "direction")
+  expect_equal(check("Group 20 is the highest at 200 km."), "supported")
+  expect_equal(check("Group 20, n = 20."), "value")
+  expect_equal(check("Group 20, n = 1."), "supported")
+  expect_equal(check("The mean assumes uniform observations."), "unsupported")
+  expect_equal(check("The gap is statistically significant."), "unsupported")
+  expect_equal(check("The data cannot establish that the gap is statistically significant."), "supported")
+  expect_true(review_premise("The model does not assume independence.", "Calculate the mean."))
+  expect_true(review_premise("The model assumes equal weights.", "The model assumes equal weights."))
+  expect_false(review_premise("The model assumes equal cost.", "The model assumes equal weights."))
+})
+
+test_that("very small category glyphs are checked separately from bar geometry", {
+  im <- png::readPNG(audit_plot())
+  im[265:268, 67:72, ] <- 0
+  im[265:268, 191:196, ] <- 0
+  expect_match(review_pixels(png::writePNG(im), c(100, 200)), "too small")
+  im[265:278, 67:72, ] <- 0
+  im[265:278, 191:196, ] <- 0
+  expect_null(review_pixels(png::writePNG(im), c(100, 200)))
+})

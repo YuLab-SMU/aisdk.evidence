@@ -4,6 +4,7 @@ review_facts <- function(target, observed, unit) {
   ranked <- order(-target$value, target$group)
   best <- ranked[[1L]]
   rows <- data.frame(row = seq_len(nrow(target)), target)
+  rows$rank <- rank(-target$value, ties.method = "min")
   rows$behind_leader <- target$value[best] - target$value
   gap_unit <- if (tolower(trimws(unit)) %in% c("%", "percent", "percentage", "per cent",
                                               "\u767e\u5206\u6bd4")) "percentage points" else unit
@@ -78,6 +79,46 @@ review_gap_units <- function(span, facts, ids) {
   }, TRUE))
 }
 
+# Numeric coincidence does not establish the role of a number. Validate
+# explicit count assignments and simple rank assertions against cited rows,
+# including when the same numeric string occurs in the question.
+review_roles <- function(span, rows) {
+  span <- gsub("(?<=[0-9]),(?=[0-9]{3}([^0-9]|$))", "", span, perl = TRUE)
+  take <- function(pattern) {
+    regmatches(span, gregexpr(pattern, span, perl = TRUE, ignore.case = TRUE))[[1L]]
+  }
+  counts <- take("\\bn\\s*=\\s*[0-9]+(?:\\.[0-9]+)?(?![0-9eE])")
+  if (length(counts) && !all(as.numeric(sub("^.*=", "", counts)) %in% rows$n)) return("value")
+  if (!is.numeric(rows$group)) return(NULL)
+  key <- "\\bgroup\\s+([0-9]+)\\s+"
+  lead <- paste0(key, "(?:is (?:the )?(?:highest|leader)|ranks? first|ranked first|led)\\b")
+  for (hit in take(lead)) {
+    id <- as.numeric(sub(lead, "\\1", hit, perl = TRUE, ignore.case = TRUE))
+    if (!any(rows$group == id & rows$rank == 1)) return("direction")
+  }
+  NULL
+}
+
+# A statement of a necessary premise needs a source outside the aggregates.
+# Preserve negative limitations and avoid treating a request to discuss
+# assumptions as proof of one. Exact matches still go through the judge.
+review_premise <- function(span, question) {
+  text <- tolower(trimws(span))
+  # Aggregate ranks alone never establish inferential equivalence.
+  if (grepl(paste0("\\b(?:no (?:statistically significant|meaningful|material) difference|",
+                   "statistically (?:equivalent|significant|indistinguishable))\\b"), text, perl = TRUE) &&
+      !grepl("\\b(?:cannot|does not|can.t|unable to|not enough)\\b", text, perl = TRUE)) return(FALSE)
+  pattern <- paste0("\\b(?:assumes?|presupposes?|is based on the assumption|",
+                    "makes? the assumption|relies on the assumption)\\b")
+  hit <- regexpr(pattern, text, perl = TRUE)
+  if (hit[1L] == -1L) return(TRUE)
+  lead <- substr(text, 1L, hit[1L] - 1L)
+  if (grepl("(?:not|never|cannot|can't|cannot safely|need not|doesn't)\\s+$", lead,
+            perl = TRUE)) return(TRUE)
+  clause <- sub("[.!?]+$", "", substring(text, hit[1L]))
+  grepl(clause, tolower(question), fixed = TRUE)
+}
+
 review_answer <- function(text, facts, question, model, ask, max_tokens, revision) {
   links <- new.env(parent = emptyenv())
   judge <- function(spans) {
@@ -86,8 +127,13 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
       "Only the supplied independent rows and facts can support results. Verify group,",
       "value, gap, direction, sample size, units, scope and all caveats. Allow rounding.",
       "Check levels against unit and absolute differences against gap_unit.",
+      "Match rank against rank, n against n, including tied ranks. A rounded gap of zero",
+      "does not prove equality. Any tie, equivalence or negligible effect needs evidence.",
       "Reject added causes, inferred exclusions, unsupported generalizations or extra facts.",
-      "A limitation needs an explicit design property or an observed fact.",
+      "A limitation can restrict the scope to a stated design property or observed fact.",
+      "Applying a selection rule does not establish that any records were discarded.",
+      "Treat each claim about a real path, hidden process or necessary premise as unsupported",
+      "unless explicitly supplied. A formula alone cannot supply that evidence.",
       "Distinguish what an operation summarizes from what it assumes. Do not infer",
       "unobserved patterns, unstated assumptions or reasons for differing counts.",
       "Counterexample check: could all the supplied observations and the calculation stay",
@@ -127,6 +173,12 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
         links[[key]] <- paste(ids, collapse = ",")
         if (status != "supported") return(status)
         if (!length(ids)) return("uncertain")
+        if (!review_premise(spans[[key]], question)) return("unsupported")
+        role <- review_roles(spans[[key]], facts$rows[ids, , drop = FALSE])
+        if (!is.null(role)) {
+          all_rows <- review_roles(spans[[key]], facts$rows)
+          return(if (is.null(all_rows)) "unlinked" else all_rows)
+        }
         if (!review_numbers(spans[[key]], facts, ids, question)) {
           # Only a reviewer can repair an incomplete citation. Never turn
           # a value found elsewhere in the table into a passing verdict.

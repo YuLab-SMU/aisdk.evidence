@@ -84,7 +84,10 @@ sees the question and column schema only. A host runner applies its R
 program to a separate copy of the source. A fresh vision call reads the
 actual image without the table. A separate text call compares every
 sentence with the independent rows. These requests share the worker's
-model budget and deadline. Allow at least four extra calls.
+model budget and deadline. Budget for at least three artifact checks
+and two pairs of writing and verification calls, in addition to work
+with tools. The second pair is used only for correction. A run that
+cannot afford the remaining checks and both pairs stops before drafting.
 }
 \details{
 Supports up to 100 positive measurements in separate solid

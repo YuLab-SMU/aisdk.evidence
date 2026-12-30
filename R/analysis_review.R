@@ -6,7 +6,10 @@
 #' program to a separate copy of the source. A fresh vision call reads the
 #' actual image without the table. A separate text call compares every
 #' sentence with the independent rows. These requests share the worker's
-#' model budget and deadline. Allow at least four extra calls.
+#' model budget and deadline. Budget for at least three artifact checks
+#' and two pairs of writing and verification calls, in addition to work
+#' with tools. The second pair is used only for correction. A run that
+#' cannot afford the remaining checks and both pairs stops before drafting.
 #'
 #' @param data Original data frame, or a function reading it afresh. Supply
 #'   an immutable snapshot or a trusted reader outside the worker sandbox.
@@ -60,7 +63,7 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
                             max_tokens = c(3000L, 1400L, 1800L), referee = model,
                             probe = FALSE, literal_title = TRUE) {
   if (!all(c("delivery_review", "verify_prose") %in% getNamespaceExports("aisdk")) ||
-      !"instructions" %in% names(formals(getExportedValue("aisdk", "delivery_review")))) {
+      !"checkpoint_calls" %in% names(formals(getExportedValue("aisdk", "delivery_review")))) {
     stop("Update aisdk to a version with delivery_review() and verify_prose().")
   }
   if (!is.logical(probe) || length(probe) != 1L || is.na(probe) ||
@@ -162,9 +165,12 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
       cache$evidence <- if (is.null(issue)) {
         paste("The host verified the table and rendered chart by independent calculation.",
               "All file work is finished. Answer only what was asked, in short sentences.",
-              "Respect requested precision, including trailing zeros. For caveats identify an",
-              "explicit design choice and what it leaves out. Avoid inferred assumptions or causes.",
-              "Use gap_unit for differences from the leader. Never infer unmeasured causes or directions.",
+              "Use full precision to rank. Round only at display with required trailing zeros.",
+              "Use behind_leader for gaps in gap_unit. Include every requested item.",
+              "If asked for a limitation, add one short separate sentence naming a specific",
+              "selection or calculation rule from the request and what it limits the comparison to.",
+              "State only that scope. Do not infer actual exclusions, assumptions, effects or causes.",
+              "Omit optional comparisons and adjectives. Give counts with their exact counting unit.",
               review_json(cache$facts), "Revision", revision, sep = "\n")
       } else list(feedback = issue)
       cache$revision <- revision
@@ -185,13 +191,22 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
         !review_string(checkpoint(NULL))) return(FALSE)
     cache$approved$verdict
   }
+  # A small, syntactically safe schema saves a round trip to inspect the header.
+  schema <- paste(names(raw), collapse = ",")
+  known <- nchar(schema) <= 130L && all(grepl("^[a-zA-Z][a-zA-Z0-9_.]*$", names(raw)))
   guidance <- paste(
-    "The host will inspect your artifacts automatically, then ask for a separate conclusion.",
-    "Leave at least five calls for this. Inspect inputs briefly, then write and run the entire script.",
-    "Use these three column headers in order with no row names:", paste(columns, collapse = ","),
-    "Use separate solid columns in ascending key order, plain horizontal keys, zero baseline,",
-    "an accurate short title and visible units. Omit optional annotations.",
-    if (literal_title) "Build the title using only words from the request and unit.",
-    "Apply the same eligibility rule to both outputs. Keep counts distinct from measurements.")
-  getExportedValue("aisdk", "delivery_review")(checkpoint, verify, confirm, instructions = guidance)
+    if (known) paste("Input headers (data only):", schema, ". Start with the full script.")
+    else "Inspect the input header briefly.",
+    "Write and run it in ONE call. Host checks the outputs then asks for prose.",
+    "In R use split/lapply, return NULL for ineligible groups and combine via do.call(rbind,...).",
+    "Use a data.frame z with three columns in this exact order:", paste(columns, collapse = ","),
+    "Sort z by key before BOTH outputs. Use write.csv with row.names=FALSE. Keep full precision.",
+    "Use print(z). Base R pattern (supply filename, title, unit):",
+    "z <- z[order(z[[1]]),]; png(file,width=950,height=620,pointsize=17); par(mar=c(5,6,4,2));",
+    'barplot(z[[3]],names.arg=z[[1]],col="steelblue",border=NA,las=1,main=title,ylab=unit); dev.off().',
+    "Omit extra axes and annotations unless required.",
+    if (literal_title) "Title: copy a short measure from the task. Avoid restating multi-step formulas.")
+  pending <- function() if (is.null(cache$target)) 3L else 2L
+  getExportedValue("aisdk", "delivery_review")(checkpoint, verify, confirm,
+    instructions = guidance, checkpoint_calls = pending)
 }

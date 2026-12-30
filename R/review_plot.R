@@ -45,7 +45,25 @@ review_pixels <- function(bytes, values) {
     height <- bounds[2, ] - bounds[1, ] + 1L
     scaled <- values / max(values) * max(height)
     if (max(height) >= h * .2 && diff(range(bounds[2, ])) <= max(3, h * .01) &&
-        max(abs(height - scaled)) <= max(3, .018 * max(height))) return(NULL)
+        max(abs(height - scaled)) <= max(3, .018 * max(height))) {
+      # For a shared row of tick labels, isolated ink just a few pixels
+      # tall is not legible at native size. Ignore ticks and thin axis
+      # lines. Leave nonstandard layouts and missing text to the reader.
+      bottom <- max(bounds[2, ]) + 3L
+      if (bottom < h && length(spans) >= 2L) {
+        centers <- round((a[spans] + b[spans]) / 2)
+        radius <- max(1, min(14, floor(min(diff(centers)) / 3)))
+        ticks <- vapply(centers, function(x) {
+          cols <- max(1, x - radius):min(w, x + radius)
+          runs <- rle(rowSums(ink[bottom:h, cols, drop = FALSE]) > 0L)
+          max(0, runs$lengths[runs$values])
+        }, 0)
+        if (min(ticks) >= 2L && max(ticks) < 6L) {
+          return("Category labels appear too small. Use large horizontal text at native image size.")
+        }
+      }
+      return(NULL)
+    }
   }
   "Bar heights or baseline do not match recomputed values. Use separate solid bars on white, starting at zero, in ascending key order."
 }
@@ -130,6 +148,8 @@ review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
     "in left-to-right order. Estimate each height in axis units, not pixels.",
     "Check only visible defects: clipping, overlapping text, missing or illegible labels,",
     "and nonzero baselines. Numeric category labels are valid. Do not infer the task.",
+    "Report overlap only for visibly colliding glyphs, not mere repetition. Flag tiny",
+    "or unreadable category labels even if you can guess the sequence.",
     "If bar values or sample sizes are printed, transcribe digits as strings left to right.",
     "Keep decimals, omit units. Use empty arrays when absent. Do not invent annotations.",
     'Schema {"title":"...","axis":"...","labels":["..."],"heights":[1.2],"printed":[],"counts":[],"issue":"ok"}.',
@@ -144,7 +164,7 @@ review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
     title = "Use a descriptive title with no unsupported direction, outcome or cause.",
     units = "Show the requested units on the value axis.",
     clipping = "Provide margins so that no text is cropped.",
-    overlap = "Separate overlapping labels and avoid repeated axes.",
+    overlap = "Separate overlapping labels. Use one axis per dimension and no extra text.",
     scale = "Plot the actual values on a linear scale starting at zero.",
     labels = "Use the exact category keys as labels in ascending order. Remove prefixes and abbreviations.",
     uncertain = "Make the figure larger and easier to read.")
@@ -153,7 +173,7 @@ review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
   if (!review_string(answer[["title"]])) return(unname(messages["title"]))
   if (literal_title && !review_title_terms(answer[["title"]], question, unit, field)) {
     return(paste("Use a literal title formed from the words of the request and the unit.",
-                 "Remove additional subjects and outcomes. Keep the original meaning."))
+                 "Copy a short exact phrase describing the measure. Remove new subjects or outcomes."))
   }
   if (!review_string(answer[["axis"]])) return(unname(messages["units"]))
   labels <- answer[["labels"]]
