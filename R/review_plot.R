@@ -133,15 +133,15 @@ review_labels <- function(labels, keys, field) {
 # A semantic reader may accept an invented outcome in an otherwise accurate
 # figure. Constrain descriptive words independently of its assessment. This
 # conservative check is for English titles. It never approves a title alone.
-review_title_terms <- function(title, question, unit, field) {
+review_title_misses <- function(title, question, unit, field) {
   terms <- function(x) {
     s <- tolower(x)
     words <- regmatches(s, gregexpr("[a-z]{4,}", s, perl = TRUE))[[1L]]
-    unique(sub("([^s])s$", "\\1", words))
+    sub("([^s])s$", "\\1", words)
   }
   allowed <- terms(paste(question, unit, field,
                          "with from between each across versus within group value result overall"))
-  all(terms(title) %in% allowed)
+  which(!terms(title) %in% allowed)
 }
 
 review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
@@ -193,9 +193,17 @@ review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
   if (!review_string(issue) || !issue %in% c("ok", names(messages))) stop("Invalid image review.")
   if (issue != "ok") return(unname(messages[issue]))
   if (!review_string(answer[["title"]])) return(unname(messages["title"]))
-  if (literal_title && !review_title_terms(answer[["title"]], question, unit, field)) {
-    return(paste("Use a literal title formed from the words of the request and the unit.",
-                 "Copy a short exact phrase describing the measure. Remove new subjects or outcomes."))
+  if (literal_title) {
+    missed <- review_title_misses(answer[["title"]], question, unit, field)
+    # A reader can transcribe arbitrary text. Never pass its words back
+    # as instructions. Positions keep feedback specific and bounded.
+    if (length(missed)) {
+      positions <- paste(utils::head(missed, 6L), collapse = ", ")
+      return(paste("Use a literal title. Counting only English words of 4+ letters,",
+                   "check these positions from the left (starting at 1):", positions,
+                   "Replace abbreviations and synonyms with the original task words.",
+                   "Use a short phrase naming the measured quantity. Keep the data unchanged."))
+    }
   }
   if (!review_string(answer[["axis"]])) return(unname(messages["units"]))
   labels <- answer[["labels"]]
@@ -256,8 +264,9 @@ review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
     (stated != requested || (!is.null(reference) && stated != reference))
   if (mismatch || code != "ok" || tolower(trimws(reading[["extra"]])) != "none") {
     return(paste("Correct the title and value axis only. Preserve the checked scale, bars and layout.",
-                 "Name the exact measure and subject using the task wording. Omit optional method",
-                 "details instead of changing the order of operations or adding an interpretation."))
+                 "Use a short title naming the measured quantity in task words.",
+                 "Label the value axis with the FINAL per-group operation and units.",
+                 "Keep the order of operations clear. Remove intermediate method names."))
   }
   NULL
 }

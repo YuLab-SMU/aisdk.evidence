@@ -324,12 +324,17 @@ test_that("a probe requires the same program to agree on a fresh subset and on t
 
 test_that("a judge cannot license new chart subjects outside a literal request", {
   task <- "Measure average fulfilled orders per store."
-  expect_true(review_title_terms("Average fulfilled orders across stores", task, "units", "district"))
-  expect_false(review_title_terms("Average paid orders by store", task, "units", "district"))
-  expect_false(review_title_terms("Average order revenue", task, "units", "district"))
+  expect_length(review_title_misses("Average fulfilled orders across stores", task, "units", "district"), 0L)
+  expect_identical(review_title_misses("Average paid orders by store", task, "units", "district"), 2L)
+  expect_identical(review_title_misses("Average order revenue", task, "units", "district"), 3L)
   x <- audit_fixture()
   x$labels <- sub('Mean', 'Mean attendance', x$labels)
-  expect_match(x$policy$checkpoint(x$ask)$feedback, "literal title")
+  issue <- x$policy$checkpoint(x$ask)$feedback
+  expect_match(issue, "literal title")
+  expect_match(issue, "starting at 1.*2")
+  expect_false(grepl("attendance", issue))
+  expect_identical(review_title_misses("Mean cost by cost band INJECT INJECT", "Mean cost by band", "km", "key"),
+                   c(5L, 6L))
   expect_length(x$requests, 2L)
   expect_false(x$policy$confirm(x$answer))
   x$caption <- '{"measure":"count","extra":"new subject","issue":"title"}'
@@ -494,6 +499,7 @@ test_that("a conflicting independent operation blocks matching caption readers",
   issue <- review_visual(x$art$plot, ref, "Report median of means", "km",
                          "image", x$ask, 300, "title")
   expect_match(issue, "order of operations")
+  expect_match(issue, "FINAL per-group")
   expect_false(grepl("operation: median", x$requests[[1]][[1]]$content[[1]]$text, fixed = TRUE))
   z <- review_facts(target, 2L, "km")
   q <- "Report n complete cases and the value."

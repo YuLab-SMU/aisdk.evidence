@@ -215,8 +215,8 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
     "z <- z[order(z[[1]]),]; png(file,width=950,height=620,pointsize=17); par(mar=c(5,6,4,2));",
     'barplot(z[[3]],names.arg=z[[1]],col="steelblue",border=NA,las=1,main=title,ylab=unit); dev.off().',
     "Omit extra axes and annotations unless required.",
-    if (literal_title) paste("Copy the measured quantity into the title. Keep words distinguishing it from raw inputs.",
-                             "Omit optional methods. Never name an intermediate statistic as final."))
+    if (literal_title) paste("Title: copy a SHORT phrase naming the exact derived measure.",
+                             "No new abbreviations or synonyms. Label only the final statistic."))
   pending <- function() if (is.null(cache$target)) 3L else 2L
   getExportedValue("aisdk", "delivery_review")(checkpoint, verify, confirm,
     instructions = guidance, checkpoint_calls = pending)
