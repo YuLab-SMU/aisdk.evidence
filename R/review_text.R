@@ -22,7 +22,14 @@ review_bounds <- function(span, question) {
              "sixteen", "seventeen", "eighteen", "nineteen")
   operators <- c("(?:>=|\u2265|\\bat least\\b|\\bminimum of\\b|\\bno fewer than\\b)",
                  "(?:<=|\u2264|\\bat most\\b|\\bmaximum of\\b|\\bno more than\\b)")
-  for (op in operators) {
+  suffix <- c("or more|or greater", "or fewer|or less")
+  for (i in seq_along(operators)) {
+    op <- operators[i]
+    # Normalize a postfix bound only in the source question. A naked
+    # number in the answer still needs support from actual measurements.
+    postfix <- paste0("(?<!-)\\b(", paste(small, collapse = "|"), ")\\s+(?:", suffix[i], ")\\b")
+    question <- gsub(postfix, paste(c("at least", "at most")[i], "\\1"),
+                     question, perl = TRUE, ignore.case = TRUE)
     pattern <- paste0(op, "\\s+(", paste(small, collapse = "|"),
                       ")\\b(?![-]|\\s+(?:hundred|thousand|million|billion|point)\\b)")
     matches <- regmatches(question, gregexpr(pattern, question, perl = TRUE, ignore.case = TRUE))[[1L]]
@@ -79,11 +86,75 @@ review_gap_units <- function(span, facts, ids) {
   }, TRUE))
 }
 
+# Rows are individual measurements. Their presence does not support every
+# statement about their distribution. Check the minimum number of distinct
+# cited rows that could fit a reported interval, allowing displayed rounding.
+review_interval <- function(span, rows, total) {
+  s <- tolower(span)
+  words <- c("one", "two", "three", "four", "five", "six", "seven", "eight",
+             "nine", "ten", "eleven", "twelve")
+  quantity <- paste0("(all|[0-9]+|", paste(words, collapse = "|"), ")")
+  number <- "([+-]?[0-9]+(?:\\.[0-9]+)?)"
+  pattern <- paste0("\\b", quantity, "\\s+(?:groups|categories|values|bands|levels|estimates|results|scores)\\b",
+                    "([^,;:0-9]{0,48}?)\\b(?:between|from)\\s+(?:about |roughly |approximately )?",
+                    number, "\\s*%?\\s+(?:to|and)\\s+", number)
+  hits <- regmatches(s, gregexpr(pattern, s, perl = TRUE))[[1L]]
+  margin <- function(x) {
+    digits <- if (grepl(".", x, fixed = TRUE)) nchar(sub("^.*\\.", "", x)) else 0L
+    0.5 * 10^(-digits) + 1e-10
+  }
+  for (hit in hits) {
+    fields <- regmatches(hit, regexec(pattern, hit, perl = TRUE))[[1L]]
+    count <- fields[2L]
+    n <- if (count == "all") total else if (count %in% words) match(count, words) else as.numeric(count)
+    # Let the semantic reviewer disambiguate non-measurement intervals.
+    if (grepl("\\b(?:n|counts?|sizes?|observations?|records?|ranks?|gaps?|years?)\\b",
+              fields[3L], perl = TRUE)) next
+    lo <- as.numeric(fields[4L]) - margin(fields[4L])
+    hi <- as.numeric(fields[5L]) + margin(fields[5L])
+    if (lo > hi) next
+    if (sum(rows$value >= lo & rows$value <= hi) < n) return(FALSE)
+  }
+  TRUE
+}
+
+# Catch a direct substitution of one center for another. For multi-stage
+# requests involving both, the semantic judge must check the order of operations.
+review_statistic <- function(span, question) {
+  has <- function(rx, text) grepl(rx, text, perl = TRUE, ignore.case = TRUE)
+  if (!has("[0-9]", span) ||
+      has("\\b(?:cannot|no|not|never|instead of|rather than|without)\\b", span)) return(TRUE)
+  average <- "\\b(?:means?|averag(?:e[ds]?|ing))\\b"
+  middle <- "\\b(?:medians?|50th percentile|p50|second quartile)\\b"
+  if (has(average, question) == has(middle, question)) return(TRUE)
+  other <- if (has(middle, question)) sub("means?", "mean", average, fixed = TRUE) else middle
+  # Restrict this check to reported results, excluding incidental verbs
+  # such as 'this means' and references to average ranks in preprocessing.
+  has_result <- paste0(other, "(?!\\s+ranks?\\b)(?:\\s+[a-z-]+){0,5}(?:\\s*[:=]\\s*|\\s+)",
+                       "[+\\-]?[0-9]")
+  !has(has_result, span)
+}
+
+# A sequential list marker is formatting. Only recognize markers occupying
+# a complete span at the start of numbered lines, with following content.
+# The judge still sees every span, and all body numbers are checked normally.
+review_markers <- function(text, spans) {
+  lines <- trimws(strsplit(text, "[\\r\\n]+", perl = TRUE)[[1L]])
+  items <- lines[grepl("^[0-9]+\\.\\s+\\S", lines, perl = TRUE)]
+  markers <- which(grepl("^[0-9]+\\.$", spans))
+  if (length(items) < 2L || length(markers) != length(items)) return(character())
+  expected <- paste0(seq_along(items), ".")
+  if (!identical(unname(spans[markers]), expected) ||
+      !identical(sub("\\s.*$", "", items, perl = TRUE), expected)) return(character())
+  names(spans)[markers]
+}
+
 # Numeric coincidence does not establish the role of a number. Validate
 # explicit count assignments and simple rank assertions against cited rows,
 # including when the same numeric string occurs in the question.
-review_roles <- function(span, rows, question = "") {
+review_roles <- function(span, rows, question = "", total = nrow(rows)) {
   span <- gsub("(?<=[0-9]),(?=[0-9]{3}([^0-9]|$))", "", span, perl = TRUE)
+  if (!review_interval(span, rows, total)) return("scope")
   take <- function(pattern) {
     regmatches(span, gregexpr(pattern, span, perl = TRUE, ignore.case = TRUE))[[1L]]
   }
@@ -140,12 +211,15 @@ review_premise <- function(span, question) {
 review_answer <- function(text, facts, question, model, ask, max_tokens, revision) {
   links <- new.env(parent = emptyenv())
   judge <- function(spans) {
+    markers <- review_markers(text, spans)
     prompt <- paste(
       "Audit every assertion in each numbered prose span. It may contain several claims.",
       "Only the supplied independent rows and facts can support results. Verify group,",
       "value, gap, direction, sample size, units, scope and all caveats. Allow rounding.",
       "Check levels against unit and absolute differences against gap_unit.",
       "Reject inferred category names and mappings absent from the supplied evidence.",
+      "Rebuild the set covered by each collective statement. Check every member against",
+      "a stated range. Verify aggregation and weighting even in paraphrases.",
       "Match each subject to its own row, n and rank. A rounded gap of zero",
       "does not prove equality. Any tie, equivalence or negligible effect needs evidence.",
       "Reject added causes, inferred exclusions, unsupported generalizations or extra facts.",
@@ -192,8 +266,10 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
         links[[key]] <- paste(ids, collapse = ",")
         if (status != "supported") return(status)
         if (!length(ids)) return("uncertain")
+        if (key %in% markers) return("supported")
         if (!review_premise(spans[[key]], question)) return("unsupported")
-        role <- review_roles(spans[[key]], facts$rows[ids, , drop = FALSE], question)
+        if (!review_statistic(spans[[key]], question)) return("subject")
+        role <- review_roles(spans[[key]], facts$rows[ids, , drop = FALSE], question, facts$qualified)
         if (!is.null(role)) {
           all_rows <- review_roles(spans[[key]], facts$rows, question)
           return(if (is.null(all_rows)) "unlinked" else all_rows)

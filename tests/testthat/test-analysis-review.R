@@ -401,3 +401,40 @@ test_that("caption uncertainty does not trigger a layout change or override a vi
   expect_match(x$policy$checkpoint(x$ask)$feedback, "margins")
   expect_length(x$requests, 2L)
 })
+
+test_that("collective ranges require enough distinct supporting rows within display precision", {
+  z <- data.frame(group = letters[1:4], value = c(1.196, 2.401, 3.251, 3.5))
+  expect_null(review_roles("Two estimates range from 1.20 to 2.40.", z))
+  expect_equal(review_roles("Three estimates lie between about 1.20 and 2.40.", z), "scope")
+  expect_equal(review_roles("All groups lie between 1.20 and 3.25.", z), "scope")
+  expect_equal(review_roles("All values range from 1.20 to 3.50.", z[1:2, ], total = 4L), "scope")
+  expect_null(review_roles("All groups have sample sizes between 7 and 24.", z))
+  x <- audit_fixture()
+  x$prose <- '{"s1":["supported","all"],"coverage":"supported"}'
+  x$policy$checkpoint(x$ask)
+  expect_false(isTRUE(x$policy$verify("The median was 100 km.", x$ask)))
+  expect_true(isTRUE(x$policy$verify("The mean was 100 km.", x$ask)))
+  expect_false(review_statistic("The top category averaged 14.90.", "Report medians."))
+  expect_false(review_statistic("Costs averaging 23.1 EUR.", "Report P50."))
+  expect_true(review_statistic("The median of 5 means was 1.", "Report the median of means."))
+  expect_true(review_statistic("No median was requested for group 8.", "Report means."))
+  expect_true(review_statistic("This means 3 groups qualify.", "Report medians."))
+})
+
+test_that("validated list markers and equivalent source bounds are not measurements", {
+  x <- audit_fixture()
+  x$prose <- paste0('{"s1":["supported","all"],"s2":["supported","all"],',
+                    '"s3":["supported","all"],"s4":["supported","all"],"coverage":"supported"}')
+  x$policy$checkpoint(x$ask)
+  note <- "1. Mean 100 km.\n2. Mean 200 km."
+  expect_true(isTRUE(x$policy$verify(note, x$ask)))
+  expect_false(isTRUE(x$policy$verify(sub("100", "175", note), x$ask)))
+  expect_match(review_bounds("7", "Use seven or more."), "7")
+  question <- "Accept seven or more transactions in three or fewer days."
+  expect_false(grepl("[0-9]", review_bounds(">=7 in <=3 days", question)))
+  expect_match(review_bounds("<=7 in >=3 days", question), "7.*3")
+  expect_match(review_bounds(">=7", "Twenty-seven or more."), "7")
+  expect_match(review_bounds(">=7.5", question), "7.5", fixed = TRUE)
+  expect_length(review_markers("1. A\n3. B", c(s1 = "1.", s2 = "A", s3 = "3.", s4 = "B")), 0)
+  expect_length(review_markers("A. 1. B. 2.", c(s1 = "A.", s2 = "1.", s3 = "B.", s4 = "2.")), 0)
+})

@@ -176,7 +176,8 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
               "selection or calculation rule from the request and what it limits the comparison to.",
               "State only that scope. Do not infer actual exclusions, assumptions, effects or causes.",
               "Use the exact group keys alone. Do not supply unprovided names for codes.",
-              "Omit optional comparisons. Bind each count to its own row and counting unit.",
+              "No extra summary paragraph, unrequested ranges or additional comparisons.",
+              "Keep the requested statistic. Bind each count to its own row and counting unit.",
               "Rows follow rank, with ties preserved. Use n and value from the SAME object.",
               cache$display, "Revision", revision, sep = "\n")
       } else list(feedback = issue)

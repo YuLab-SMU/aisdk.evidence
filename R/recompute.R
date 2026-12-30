@@ -138,11 +138,18 @@ review_reference <- function(data, question, model, runner, ask, max_tokens, sam
 # Feedback contains only host-defined categories and row counts.
 review_mismatch <- function(actual, target, tolerance) {
   if (!identical(as.character(actual$group), as.character(target$group))) {
-    return("Group keys disagree with independent recomputation. Recheck exclusions, missing observations, ties and thresholds.")
+    return(paste("Group keys disagree with independent recomputation.",
+      sprintf("Missing %d and unexpected %d.",
+              sum(!target$group %in% actual$group), sum(!actual$group %in% target$group)),
+      "Inspect distinct input keys within each group before filtering.",
+      "Avoid assuming that all groups share the same identifiers."))
   }
   issues <- character()
   if (any(actual$n != target$n)) {
-    issues <- "Counts disagree with independent recomputation. Check the counting unit and filtering stage for each group."
+    issues <- paste("Counts disagree with independent recomputation.",
+      sprintf("Too few in %d groups and too many in %d.",
+              sum(actual$n < target$n), sum(actual$n > target$n)),
+      "Check the counting unit, filtering stage and whether each condition applies to rows or aggregates.")
   }
   bad <- abs(actual$value - target$value) > tolerance * pmax(1, abs(target$value))
   if (any(bad)) {
