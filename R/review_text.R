@@ -69,13 +69,16 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
       "Judge coverage of the requested prose separately. Ignore file and plot requirements.",
       "Return JSON only. Each s-number must map to an array: status then supporting ROW",
       sprintf("indices from 1 to %d. Cite the row field, never group keys or observed.", facts$qualified),
-      "Every supported span needs rows. Cite relevant rows for comparisons. For overall",
+      "Every supported span needs rows. For differences cite BOTH the leading row and",
+      "the row carrying the actual behind_leader amount. For comparisons or overall",
       'scope use ["supported","all"] instead of enumerating rows.',
       'Example schema {"s1":["supported",1,2],"s2":["cause"],"coverage":"supported"}.',
       "Use only supported, value, subject, direction, units, scope, cause, missing,",
       "unsupported or uncertain. Coverage is supported or missing.",
       paste("Task", question), paste("Evidence", review_json(facts)),
       paste("Candidate", review_json(as.list(spans))), sep = "\n")
+    note <- sprintf(paste("Return one complete JSON object. Include every span and coverage.",
+                          "Cite only row indices from 1 to %d."), facts$qualified)
     decode <- function(x) {
       if (!setequal(names(x), c(names(spans), "coverage")) ||
           !review_string(x[["coverage"]]) ||
@@ -95,16 +98,29 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
         links[[key]] <- paste(ids, collapse = ",")
         if (status != "supported") return(status)
         if (!length(ids)) return("uncertain")
-        if (!review_numbers(spans[[key]], facts, ids, question)) return("value")
+        if (!review_numbers(spans[[key]], facts, ids, question)) {
+          # Only a reviewer can repair an incomplete citation. Never turn
+          # a value found elsewhere in the table into a passing verdict.
+          all_rows <- seq_len(facts$qualified)
+          if (!review_numbers(spans[[key]], facts, all_rows, question)) return("value")
+          if (!review_gap_units(spans[[key]], facts, all_rows)) return("units")
+          return("unlinked")
+        }
         if (!review_gap_units(spans[[key]], facts, ids)) return("units")
         "supported"
       }, "")
-      c(codes, coverage = x[["coverage"]])
+      codes <- c(codes, coverage = x[["coverage"]])
+      incomplete <- codes == "unlinked"
+      if (any(incomplete) && all(codes %in% c("supported", "unlinked"))) {
+        note <<- paste(note, "The following spans had numbers missing from their cited rows:",
+                       paste(names(codes)[incomplete], collapse = ", "),
+                       "Check their meaning and cite all operands or reject the assertion.")
+        stop("Incomplete supporting rows.")
+      }
+      codes[incomplete] <- "uncertain"
+      codes
     }
-    # A malformed link cannot be silently discarded or guessed. Replace
-    # the assessment once. Rejections are sent to the author for repair.
-    note <- sprintf(paste("Return one complete JSON object. Include every span and coverage.",
-                          "Cite only row indices from 1 to %d."), facts$qualified)
+    # Reassess malformed references once. Never retry a substantive rejection.
     review_object(ask, model, prompt, max_tokens, decode, note)
   }
   check <- getExportedValue("aisdk", "verify_prose")

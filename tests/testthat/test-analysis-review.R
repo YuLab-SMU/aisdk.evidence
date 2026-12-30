@@ -196,3 +196,39 @@ test_that("a disputed calculation requires independent agreement without reveali
   expect_match(x$policy$checkpoint(x$ask)$feedback, "measurements")
   expect_null(tryCatch(x$policy$verify(x$answer, x$ask), error = function(e) NULL))
 })
+
+test_that("a reviewer must repair partial citations and cannot override a rejected claim", {
+  x <- audit_fixture()
+  expect_type(x$policy$checkpoint(x$ask), "character")
+  n <- 0L
+  ask <- function(model, messages, max_tokens) {
+    n <<- n + 1L
+    if (n == 1L) return('{"s1":["supported",2],"s2":["supported",2],"coverage":"supported"}')
+    expect_match(messages[[2L]]$content, "s2")
+    '{"s1":["supported",2],"s2":["supported",2,1],"coverage":"supported"}'
+  }
+  result <- x$policy$verify(x$answer, ask)
+  expect_true(isTRUE(result))
+  expect_equal(n, 2L)
+  expect_identical(attr(result, "claim_audit")$rows[2], "2,1")
+  x$prose <- '{"s1":["supported",2],"s2":["supported",2],"coverage":"supported"}'
+  expect_error(x$policy$verify(x$answer, x$ask), "supporting rows")
+  expect_false(x$policy$confirm(x$answer))
+  x$prose <- '{"s1":["cause"],"s2":["supported",2],"coverage":"supported"}'
+  before <- length(x$requests)
+  expect_false(isTRUE(x$policy$verify(x$answer, x$ask)))
+  expect_length(x$requests, before + 1L)
+})
+
+test_that("optional field prefixes preserve key identity and chart order", {
+  expect_true(review_labels(c("Season 10", "Season 20"), c(10, 20), "season"))
+  expect_true(review_labels(c("Series: A", "Series: b"), c("A", "b"), "Series"))
+  expect_false(review_labels(c("Series: A", "Series: B"), c("A", "b"), "Series"))
+  expect_false(review_labels(c("Season 20", "Season 10"), c(10, 20), "season"))
+  expect_false(review_labels(c("Season 10", "Other 20"), c(10, 20), "season"))
+  expect_false(review_labels(c("Season10", "Season20"), c(10, 20), "season"))
+  expect_false(review_labels(c("Season 10", "Season 20 units"), c(10, 20), "season"))
+  x <- audit_fixture()
+  x$labels <- sub('"10","20"', '"Group 10","Group 20"', x$labels)
+  expect_type(x$policy$checkpoint(x$ask), "character")
+})

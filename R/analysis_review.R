@@ -120,7 +120,8 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
     if (!identical(revision, cache$revision)) {
       if (is.null(ask)) return(NULL)
       cache$approved <- NULL
-      issue <- review_visual(item[["plot"]], cache$target, question, unit, vision, ask, max_tokens[2L], caption)
+      issue <- review_visual(item[["plot"]], cache$target, question, unit, vision,
+                             ask, max_tokens[2L], caption, columns[[1L]])
       cache$evidence <- if (is.null(issue)) {
         paste("The host verified the table and rendered chart by independent calculation.",
               "All file work is finished. Answer in short sentences. Limit caveats to design facts.",

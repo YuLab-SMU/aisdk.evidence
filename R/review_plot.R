@@ -90,7 +90,23 @@ review_annotations <- function(labels, target, counts = FALSE) {
   }, TRUE))
 }
 
-review_visual <- function(bytes, target, question, unit, model, ask, max_tokens, caption = model) {
+# Accept a uniform field-name prefix, preserving every original key and
+# its position. Never remove an arbitrary word, sort labels or match digits
+# by substring. Punctuation and mixed-case category keys are meaningful.
+review_labels <- function(labels, keys, field) {
+  keys <- as.character(keys)
+  labels <- trimws(labels)
+  if (identical(labels, keys)) return(TRUE)
+  if (!review_string(field) || length(keys) != length(labels)) return(FALSE)
+  prefix <- tolower(substr(labels, 1L, nchar(field)))
+  if (!all(prefix == tolower(field))) return(FALSE)
+  rest <- substring(labels, nchar(field) + 1L)
+  if (!all(grepl("^[[:space:]:=]", rest))) return(FALSE)
+  identical(sub("^[[:space:]]*[:=]?[[:space:]]*", "", rest), keys)
+}
+
+review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
+                          caption = model, field = "group") {
   mismatch <- review_pixels(bytes, target$value)
   if (!is.null(mismatch)) return(mismatch)
   # Do not show the reviewer the expected tick labels or bar heights.
@@ -116,7 +132,7 @@ review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
     clipping = "Provide margins so that no text is cropped.",
     overlap = "Separate overlapping labels and avoid repeated axes.",
     scale = "Plot the actual values on a linear scale starting at zero.",
-    labels = "Align each category label with the correct bar, in ascending key order.",
+    labels = "Use the exact category keys as labels in ascending order. Remove prefixes and abbreviations.",
     uncertain = "Make the figure larger and easier to read.")
   if (!review_string(issue) || !issue %in% c("ok", names(messages))) stop("Invalid image review.")
   if (issue != "ok") return(unname(messages[issue]))
@@ -127,7 +143,7 @@ review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
   scalar <- function(x) is.numeric(x) && length(x) == 1L && is.finite(x)
   if (!is.list(labels) || !is.null(names(labels)) ||
       !all(vapply(labels, function(x) review_string(x) || scalar(x), TRUE)) ||
-      !identical(vapply(labels, as.character, ""), as.character(target$group))) {
+      !review_labels(vapply(labels, as.character, ""), target$group, field)) {
     return(unname(messages["labels"]))
   }
   if (!is.list(heights) || !is.null(names(heights)) || length(heights) != nrow(target) ||
