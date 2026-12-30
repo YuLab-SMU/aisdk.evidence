@@ -38,6 +38,10 @@
 #'   one tenth of rows removed. Compare the two tables before chart review.
 #'   Use only for analyses defined on such subsets, with a runner that
 #'   safely isolates both programs. Empty reference tables block approval.
+#' @param literal_title For English titles, require words of four or more
+#'   letters to come from the question, unit, key field or neutral connecting
+#'   words. A conservative guard against invented subjects. Set FALSE for
+#'   translated titles or to allow synonyms. Semantic review still applies.
 #' @details Supports up to 100 positive measurements in separate solid
 #'   vertical bars on white, ordered by ascending key. Require a descriptive
 #'   title, category labels, linear zero baseline and units. Evidence must
@@ -54,12 +58,13 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
                             columns = c("group", "n", "value"), tolerance = 1e-7,
                             vision = model, judge = model, caption = judge,
                             max_tokens = c(3000L, 1400L, 1800L), referee = model,
-                            probe = FALSE) {
+                            probe = FALSE, literal_title = TRUE) {
   if (!all(c("delivery_review", "verify_prose") %in% getNamespaceExports("aisdk")) ||
       !"instructions" %in% names(formals(getExportedValue("aisdk", "delivery_review")))) {
     stop("Update aisdk to a version with delivery_review() and verify_prose().")
   }
   if (!is.logical(probe) || length(probe) != 1L || is.na(probe) ||
+      !is.logical(literal_title) || length(literal_title) != 1L || is.na(literal_title) ||
       !is.function(artifacts) || !is.function(runner) || !review_string(question) ||
       !review_string(unit) || !is.character(columns) || length(columns) != 3L ||
       anyDuplicated(columns) || anyNA(columns) || any(!nzchar(columns)) ||
@@ -153,7 +158,7 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
       if (is.null(ask)) return(NULL)
       cache$approved <- NULL
       issue <- review_visual(item[["plot"]], cache$target, question, unit, vision,
-                             ask, max_tokens[2L], caption, columns[[1L]])
+                             ask, max_tokens[2L], caption, columns[[1L]], literal_title)
       cache$evidence <- if (is.null(issue)) {
         paste("The host verified the table and rendered chart by independent calculation.",
               "All file work is finished. Answer only what was asked, in short sentences.",
@@ -186,6 +191,7 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
     "Use these three column headers in order with no row names:", paste(columns, collapse = ","),
     "Use separate solid columns in ascending key order, plain horizontal keys, zero baseline,",
     "an accurate short title and visible units. Omit optional annotations.",
+    if (literal_title) "Build the title using only words from the request and unit.",
     "Apply the same eligibility rule to both outputs. Keep counts distinct from measurements.")
   getExportedValue("aisdk", "delivery_review")(checkpoint, verify, confirm, instructions = guidance)
 }

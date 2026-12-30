@@ -19,7 +19,8 @@ analysis_review(
   caption = judge,
   max_tokens = c(3000L, 1400L, 1800L),
   referee = model,
-  probe = FALSE
+  probe = FALSE,
+  literal_title = TRUE
 )
 }
 \arguments{
@@ -65,6 +66,11 @@ the independent program separately on a reordered subset with about
 one tenth of rows removed. Compare the two tables before chart review.
 Use only for analyses defined on such subsets, with a runner that
 safely isolates both programs. Empty reference tables block approval.}
+
+\item{literal_title}{For English titles, require words of four or more
+letters to come from the question, unit, key field or neutral connecting
+words. A conservative guard against invented subjects. Set FALSE for
+translated titles or to allow synonyms. Semantic review still applies.}
 }
 \value{
 An aisdk delivery review. Keep it live for read-only confirmation.

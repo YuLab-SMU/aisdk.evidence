@@ -314,3 +314,20 @@ test_that("a probe requires the same program to agree on a fresh subset and on t
   expect_identical(x$calls, before)
   expect_error(review_mismatch(x$art$table, structure(x$art$table, sample = sample), 1e-7), "Missing")
 })
+
+test_that("a judge cannot license new chart subjects outside a literal request", {
+  task <- "Measure average fulfilled orders per store."
+  expect_true(review_title_terms("Average fulfilled orders across stores", task, "units", "district"))
+  expect_false(review_title_terms("Average paid orders by store", task, "units", "district"))
+  expect_false(review_title_terms("Average order revenue", task, "units", "district"))
+  x <- audit_fixture()
+  x$labels <- sub('Mean', 'Mean attendance', x$labels)
+  expect_match(x$policy$checkpoint(x$ask)$feedback, "literal title")
+  expect_length(x$requests, 2L)
+  expect_false(x$policy$confirm(x$answer))
+  x$caption <- '{"measure":"count","extra":"new subject","issue":"title"}'
+  issue <- review_visual(x$art$plot, x$art$table[2:1, ], task, "km",
+                         "image", x$ask, 300, "title", literal_title = FALSE)
+  expect_match(issue, "title")
+  expect_length(x$requests, 4L)
+})

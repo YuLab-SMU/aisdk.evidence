@@ -105,8 +105,22 @@ review_labels <- function(labels, keys, field) {
   identical(sub("^[[:space:]]*[:=]?[[:space:]]*", "", rest), keys)
 }
 
+# A semantic reader may accept an invented outcome in an otherwise accurate
+# figure. Constrain descriptive words independently of its assessment. This
+# conservative check is for English titles. It never approves a title alone.
+review_title_terms <- function(title, question, unit, field) {
+  terms <- function(x) {
+    s <- tolower(x)
+    words <- regmatches(s, gregexpr("[a-z]{4,}", s, perl = TRUE))[[1L]]
+    unique(sub("([^s])s$", "\\1", words))
+  }
+  allowed <- terms(paste(question, unit, field,
+                         "with from between each across versus within group value result overall"))
+  all(terms(title) %in% allowed)
+}
+
 review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
-                          caption = model, field = "group") {
+                          caption = model, field = "group", literal_title = TRUE) {
   mismatch <- review_pixels(bytes, target$value)
   if (!is.null(mismatch)) return(mismatch)
   # Do not show the reviewer the expected tick labels or bar heights.
@@ -137,6 +151,10 @@ review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
   if (!review_string(issue) || !issue %in% c("ok", names(messages))) stop("Invalid image review.")
   if (issue != "ok") return(unname(messages[issue]))
   if (!review_string(answer[["title"]])) return(unname(messages["title"]))
+  if (literal_title && !review_title_terms(answer[["title"]], question, unit, field)) {
+    return(paste("Use a literal title formed from the words of the request and the unit.",
+                 "Remove additional subjects and outcomes. Keep the original meaning."))
+  }
   if (!review_string(answer[["axis"]])) return(unname(messages["units"]))
   labels <- answer[["labels"]]
   heights <- answer[["heights"]]
