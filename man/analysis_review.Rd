@@ -62,8 +62,9 @@ one of them. A worker vote alone cannot settle a disagreement.}
 
 \item{probe}{If TRUE, require a raw R script in the artifact field
 \code{script} (at most 65536 bytes). Run this untrusted script and
-the independent program separately on a reordered subset with about
-one tenth of rows removed. Compare the two tables before chart review.
+the independent program separately on two reordered subsets. Each
+omits about one tenth of rows, with disjoint omissions. Compare
+both pairs of tables before chart review using the same programs.
 Use only for analyses defined on such subsets, with a runner that
 safely isolates both programs. Empty reference tables block approval.}
 

@@ -161,9 +161,12 @@ review_interval <- function(span, rows, total) {
 review_statistic <- function(span, question) {
   # A later limitation does not negate an earlier assertion. Preserve
   # commas inside numbers and lists such as "not a mean, sum or count".
+  all(vapply(review_clauses(span), review_statistic_clause, TRUE, question = question))
+}
+
+review_clauses <- function(span) {
   boundary <- "(?:[;]|,\\s+(?:but|so|while|although|whereas|and|yet|however)\\b)"
-  clauses <- strsplit(span, paste0("(?i)", boundary), perl = TRUE)[[1L]]
-  all(vapply(clauses, review_statistic_clause, TRUE, question = question))
+  strsplit(span, paste0("(?i)", boundary), perl = TRUE)[[1L]]
 }
 
 review_statistic_clause <- function(span, question) {
@@ -248,7 +251,22 @@ review_roles <- function(span, rows, question = "", total = nrow(rows)) {
 # Preserve negative limitations and avoid treating a request to discuss
 # assumptions as proof of one. Exact matches still go through the judge.
 review_premise <- function(span, question) {
+  all(vapply(review_clauses(span), review_premise_clause, TRUE, question = question))
+}
+
+review_premise_clause <- function(span, question) {
   text <- tolower(trimws(span))
+  # An eligibility rule can establish coverage. It cannot on its own
+  # establish the quality of an estimate. Leave operational sufficiency
+  # ("enough to qualify") and explicit cautions to the semantic reviewer.
+  promise <- paste0("\\b(?:enough|sufficient|adequate|guarantees?|ensur(?:es?|ing))\\b",
+                    "(?:[ -]+[a-z]+){0,6}[ -]+",
+                    "(?:robust|reliable|accurate|stable|unbiased|representative|precise)",
+                    "(?:[ -]+[a-z]+){0,3}[ -]+",
+                    "(?:estimat(?:es?|ion|ors?)|results?|comparisons?|inferences?|conclusions?)\\b")
+  if (grepl(promise, text, perl = TRUE) &&
+      !grepl("\\b(?:cannot|not|never|no|without|can.t|doesn.t)\\b", text, perl = TRUE) &&
+      !grepl(sub("[.!?]+$", "", text), tolower(question), fixed = TRUE)) return(FALSE)
   # Aggregate ranks alone never establish inferential equivalence.
   if (grepl(paste0("\\b(?:no (?:statistically significant|meaningful|material) difference|",
                    "statistically (?:equivalent|significant|indistinguishable))\\b"), text, perl = TRUE) &&
@@ -283,7 +301,8 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
       "does not prove equality. Any tie, equivalence or negligible effect needs evidence.",
       "Reject added causes, inferred exclusions, unsupported generalizations or extra facts.",
       "A limitation can restrict the scope to a stated design property or observed fact.",
-      "Applying a selection rule does not establish that any records were discarded.",
+      "An eligibility threshold establishes scope only. Reject claims of adequate precision,",
+      "reliability, robustness or actual exclusions without independent supporting evidence.",
       "Treat each claim about a real path, hidden process or necessary premise as unsupported",
       "unless explicitly supplied. A formula alone cannot supply that evidence.",
       "Distinguish what an operation summarizes from what it assumes. Do not infer",

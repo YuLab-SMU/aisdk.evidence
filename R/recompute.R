@@ -92,10 +92,13 @@ review_table <- function(x, columns) {
 # A separate deterministic sample, unrelated to any benchmark replacement.
 # Reordering and removing observations can expose hidden dependence on row
 # order, fixed counts or a key that happens to be complete in the source.
-review_sample <- function(data) {
+review_sample <- function(data, alternate = FALSE) {
   if (nrow(data) < 2L) stop("Need multiple observations for a sample replay.")
   key <- digest::digest2int(paste0("sample-", seq_len(nrow(data))))
   ids <- order(key, seq_len(nrow(data)), na.last = TRUE)
+  # Opposite ends of one permutation give disjoint omissions. A gap in
+  # either subset must be handled even when the other looks complete.
+  if (alternate) ids <- rev(ids)
   keep <- ids[-seq_len(max(1L, floor(length(ids) / 10)))]
   data[keep, , drop = FALSE]
 }
@@ -129,7 +132,7 @@ review_program <- function(reply) {
   text
 }
 
-review_reference <- function(data, question, model, runner, ask, max_tokens, sample = NULL) {
+review_reference <- function(data, question, model, runner, ask, max_tokens, samples = NULL) {
   schema <- vapply(data, function(col) {
     paste(class(col)[1L], if (anyNA(col)) "with missing observations" else "")
   }, "")
@@ -152,7 +155,7 @@ review_reference <- function(data, question, model, runner, ask, max_tokens, sam
       calculate_on <- function(x) review_table(runner(code, x), c("group", "n", "value"))
       result <- calculate_on(data)
       attr(result, "operation") <- review_operation(code)
-      if (!is.null(sample)) attr(result, "sample") <- calculate_on(sample)
+      if (!is.null(samples)) attr(result, "sample") <- lapply(samples, calculate_on)
       result
     }, error = function(e) NULL)
   }
@@ -204,8 +207,9 @@ review_mismatch <- function(actual, target, tolerance) {
   ref <- attr(target, "sample", exact = TRUE)
   trial <- attr(actual, "sample", exact = TRUE)
   if (xor(is.null(ref), is.null(trial))) stop("Missing sample result.")
-  if (!is.null(ref)) {
-    difference <- review_mismatch(trial, ref, tolerance)
+  if (length(ref) != length(trial)) stop("Missing sample result.")
+  for (i in seq_along(ref)) {
+    difference <- review_mismatch(trial[[i]], ref[[i]], tolerance)
     if (!is.null(difference)) {
       return(paste("Original data agree, but a reordered subset failed.",
                    "Check assumptions about row positions, complete keys and fixed counts.", difference))

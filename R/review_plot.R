@@ -228,7 +228,9 @@ review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
     "Reject any new outcome, proxy or interpretation introduced by the caption.",
     "What quantity is estimated? Does the caption assert extra meaning (sign, trend, causal effect, population or measurement)?",
     "A magnitude lacks sign. Treat any directional wording for an unsigned statistic as false even if plausible.",
-    "Neutral descriptions need not detail the method. A difference or change without a sign is neutral.",
+    "A descriptive title may omit the method. The title and axis together must identify the outcome.",
+    "Read them in isolation. Would they describe a raw level instead of a derived quantity?",
+    "Reject that substitution even for identical units. A change without a sign is neutral.",
     'Return only JSON {"operation":"...","measure":"brief","extra":"brief or none","issue":"ok"} where issue is ok, title, units or uncertain.',
     question, paste("Unit", unit), review_json(answer[c("title", "axis")]), sep = "\n")
   reading <- review_object(ask, caption, check, max_tokens)

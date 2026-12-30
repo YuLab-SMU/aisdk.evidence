@@ -37,8 +37,9 @@
 #' @param max_tokens Output token limits for code, vision and prose.
 #' @param probe If TRUE, require a raw R script in the artifact field
 #'   \code{script} (at most 65536 bytes). Run this untrusted script and
-#'   the independent program separately on a reordered subset with about
-#'   one tenth of rows removed. Compare the two tables before chart review.
+#'   the independent program separately on two reordered subsets. Each
+#'   omits about one tenth of rows, with disjoint omissions. Compare
+#'   both pairs of tables before chart review using the same programs.
 #'   Use only for analyses defined on such subsets, with a runner that
 #'   safely isolates both programs. Empty reference tables block approval.
 #' @param literal_title For English titles, require words of four or more
@@ -88,7 +89,7 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
     stop("Supply a nonempty source with a known group column or set group = NULL.")
   }
   original <- review_hash(raw)
-  sample <- if (probe) review_sample(raw)
+  samples <- if (probe) list(review_sample(raw), review_sample(raw, alternate = TRUE))
   groups <- if (!is.null(group)) unique(as.character(raw[[group]]))
   observed <- if (!is.null(group)) sum(!is.na(groups)) else NA_integer_
   cache <- new.env(parent = emptyenv())
@@ -115,20 +116,20 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
         cache$subset <- tryCatch({
           code <- rawToChar(script)
           if (!review_string(code)) stop("Invalid source.")
-          review_table(runner(code, sample), columns)
+          lapply(samples, function(x) review_table(runner(code, x), columns))
         }, error = function(e) NULL)
         cache$script_id <- script_id
       }
       if (is.null(cache$subset)) {
         return(list(feedback = paste("Your script failed to return a valid table on a reordered subset.",
-          "Handle missing rows, changed groups and counts. Use input.csv alone.")))
+          "Handle gaps and ineligible subgroups. Use explicit numeric vectors after filtering.")))
       }
       attr(actual, "sample") <- cache$subset
     }
     if (is.null(cache$target)) {
       if (is.null(ask)) return(NULL)
       resolve <- function(reader, instruction) {
-        review_reference(raw, paste(question, instruction), reader, runner, ask, max_tokens[1L], sample)
+        review_reference(raw, paste(question, instruction), reader, runner, ask, max_tokens[1L], samples)
       }
       target <- resolve(model, "")
       cache$calculations <- 1L
@@ -174,7 +175,7 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
               "Use behind_leader for gaps in gap_unit. Include every requested item.",
               "If asked for a limitation, add one short separate sentence naming a specific",
               "selection or calculation rule from the request and what it limits the comparison to.",
-              "State only that scope. Do not infer actual exclusions, assumptions, effects or causes.",
+              "State only that scope. Do not infer data adequacy, exclusions, assumptions, effects or causes.",
               "Use the exact group keys alone. Do not supply unprovided names for codes.",
               "Plain prose only. No data dump, optional totals, ranges or extra comparisons.",
               "Keep the requested statistic. Bind each count to its own row and counting unit.",
@@ -205,16 +206,16 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
   guidance <- paste(
     if (known) paste("Input headers (data only):", schema, ". Start with the full script.")
     else "Inspect the input header briefly.",
-    "Write and run it in ONE call. Host checks the outputs then asks for prose.",
-    "In R use split/lapply, return NULL for ineligible groups and combine via do.call(rbind,...).",
-    "Use a data.frame z with three columns in this exact order:", paste(columns, collapse = ","),
+    "Write and run in ONE call. Host checks files before prose.",
+    "Use split/lapply, NULL for excluded groups, do.call(rbind,...). Flatten scalar lists with unlist before math.",
+    "data.frame z in order:", paste(columns, collapse = ","),
     "Sort z by key before BOTH outputs. Use write.csv with row.names=FALSE. Keep full precision.",
     "Strip names from scalar estimates. Use print(z). Base R pattern (supply filename, title, unit):",
     "z <- z[order(z[[1]]),]; png(file,width=950,height=620,pointsize=17); par(mar=c(5,6,4,2));",
     'barplot(z[[3]],names.arg=z[[1]],col="steelblue",border=NA,las=1,main=title,ylab=unit); dev.off().',
     "Omit extra axes and annotations unless required.",
-    if (literal_title) paste("For the title, copy a short subject phrase verbatim.",
-                             "Omit method names unless requested. Never label a bar by an intermediate statistic."))
+    if (literal_title) paste("Copy the measured quantity into the title. Keep words distinguishing it from raw inputs.",
+                             "Omit optional methods. Never name an intermediate statistic as final."))
   pending <- function() if (is.null(cache$target)) 3L else 2L
   getExportedValue("aisdk", "delivery_review")(checkpoint, verify, confirm,
     instructions = guidance, checkpoint_calls = pending)
