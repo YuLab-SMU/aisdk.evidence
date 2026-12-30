@@ -502,3 +502,14 @@ test_that("method names must respect how the sample changed", {
   expect_false(review_statistic("The series was winsorised.", "Trim both tails."))
   expect_true(review_statistic("A trimmed average of 3 m.", "Replace missing heights then trim both tails."))
 })
+
+test_that("a negated caveat cannot authorize a different positive statistic", {
+  q <- "Report the median cost."
+  expect_false(review_statistic("Mean cost was 12, but no trend was estimated.", q))
+  expect_false(review_statistic("No trend was estimated, yet the average was 12.", q))
+  expect_false(review_statistic("The mean was 1,235, so variability is not known.", q))
+  expect_true(review_statistic("The median was 15, but the mean was not reported.", q))
+  expect_true(review_statistic("No mean, sum or count was requested.", q))
+  expect_false(review_statistic("A trimmed mean was used, so extreme values are not shown.",
+                               "Calculate the winsorized mean."))
+})

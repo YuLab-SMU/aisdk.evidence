@@ -159,6 +159,14 @@ review_interval <- function(span, rows, total) {
 # Catch a direct substitution of one center for another. For multi-stage
 # requests involving both, the semantic judge must check the order of operations.
 review_statistic <- function(span, question) {
+  # A later limitation does not negate an earlier assertion. Preserve
+  # commas inside numbers and lists such as "not a mean, sum or count".
+  boundary <- "(?:[;]|,\\s+(?:but|so|while|although|whereas|and|yet|however)\\b)"
+  clauses <- strsplit(span, paste0("(?i)", boundary), perl = TRUE)[[1L]]
+  all(vapply(clauses, review_statistic_clause, TRUE, question = question))
+}
+
+review_statistic_clause <- function(span, question) {
   has <- function(rx, text) grepl(rx, text, perl = TRUE, ignore.case = TRUE)
   if (has("\\b(?:cannot|no|not|never|instead of|rather than|without)\\b", span)) return(TRUE)
   # Replacing observations in place and reducing the sample size are
