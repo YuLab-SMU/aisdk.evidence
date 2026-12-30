@@ -395,6 +395,7 @@ test_that("caption uncertainty does not trigger a layout change or override a vi
   expect_match(x$policy$checkpoint(x$ask)$feedback, "title and value axis only")
   image_prompt <- x$requests[[2]][[1]]$content[[1]]$text
   expect_match(image_prompt, "Measured outer whitespace")
+  expect_match(image_prompt, "outer statistic of the VALUE AXIS")
   expect_false(grepl("137|200|v1", image_prompt))
   x <- audit_fixture()
   x$labels <- sub('"ok"', '"clipping"', x$labels)
