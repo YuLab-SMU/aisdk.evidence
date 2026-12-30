@@ -122,14 +122,23 @@ review_mismatch <- function(actual, target, tolerance) {
   if (!identical(as.character(actual$group), as.character(target$group))) {
     return("Group keys disagree with independent recomputation. Recheck exclusions, missing observations, ties and thresholds.")
   }
+  issues <- character()
   if (any(actual$n != target$n)) {
-    return("Counts disagree with independent recomputation. Check the counting unit and filtering stage for each group.")
+    issues <- "Counts disagree with independent recomputation. Check the counting unit and filtering stage for each group."
   }
   bad <- abs(actual$value - target$value) > tolerance * pmax(1, abs(target$value))
   if (any(bad)) {
-    return(sprintf(paste("Independent recomputation differs for %d of %d measurements.",
-      "Re-read the formula. Check operation order, pairing, units and denominators.",
-      "Fix the script and regenerate the table and figure."), sum(bad), nrow(target)))
+    signs <- abs(actual$value + target$value) <= tolerance * pmax(1, abs(target$value))
+    hint <- if (all(signs[bad])) {
+      "The magnitudes agree but signs differ. Check whether the statistic should retain direction."
+    } else {
+      "Re-read the formula. Check operation order, pairing, units and denominators."
+    }
+    issues <- c(issues, sprintf("Independent recomputation differs for %d of %d measurements.",
+                                sum(bad), nrow(target)), hint)
+  }
+  if (length(issues)) {
+    return(paste(c(issues, "Fix the script and regenerate the table and figure."), collapse = " "))
   }
   NULL
 }

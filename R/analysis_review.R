@@ -124,7 +124,9 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
                              ask, max_tokens[2L], caption, columns[[1L]])
       cache$evidence <- if (is.null(issue)) {
         paste("The host verified the table and rendered chart by independent calculation.",
-              "All file work is finished. Answer in short sentences. Limit caveats to design facts.",
+              "All file work is finished. Answer only what was asked, in short sentences.",
+              "Respect requested precision, including trailing zeros. For caveats identify an",
+              "explicit design choice and what it leaves out. Avoid inferred assumptions or causes.",
               "Use gap_unit for differences from the leader. Never infer unmeasured causes or directions.",
               review_json(cache$facts), "Revision", revision, sep = "\n")
       } else list(feedback = issue)
@@ -150,6 +152,7 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
     "Leave at least five calls for this. Inspect inputs briefly, then write and run the entire script.",
     "Use these three column headers in order with no row names:", paste(columns, collapse = ","),
     "Use separate solid columns in ascending key order, plain horizontal keys, zero baseline,",
-    "an accurate short title and visible units. Apply the same eligibility rule to both outputs.")
+    "an accurate short title and visible units. Omit optional annotations.",
+    "Apply the same eligibility rule to both outputs. Keep counts distinct from measurements.")
   getExportedValue("aisdk", "delivery_review")(checkpoint, verify, confirm, instructions = guidance)
 }

@@ -232,3 +232,37 @@ test_that("optional field prefixes preserve key identity and chart order", {
   x$labels <- sub('"10","20"', '"Group 10","Group 20"', x$labels)
   expect_type(x$policy$checkpoint(x$ask), "character")
 })
+
+test_that("explicit count bounds can be restated without licensing unrelated values", {
+  facts <- review_facts(data.frame(group = "a", n = 40L, value = 106), 1L, "km")
+  q <- "Require a minimum of twelve and at most nineteen observations. Report two decimals."
+  check <- function(s) review_numbers(s, facts, 1L, q)
+  expect_true(check("Eligible groups had n >= 12 and n \u2264 19."))
+  expect_true(check("Retain at least 12 observations."))
+  expect_false(check("The mean was 12 km."))
+  expect_false(check("The mean was 2 km."))
+  expect_false(check("At most 12 observations."))
+  expect_false(check("At least 12.5 observations."))
+  expect_false(check("At least 120 observations."))
+  expect_false(check("At least 12 observations with a mean of 12 km."))
+  expect_false(review_numbers("At least 12", facts, 1L, "At least twelve thousand cases."))
+})
+
+test_that("a single correction identifies both count and sign disagreements before plotting", {
+  x <- audit_fixture()
+  x$art$table$n[1L] <- 100
+  x$art$table$value[2L] <- -100
+  x$art$plot <- audit_plot(edge = TRUE)
+  first <- x$policy$checkpoint(x$ask)
+  expect_match(first$feedback, "Counts")
+  expect_match(first$feedback, "signs differ")
+  expect_length(x$requests, 2L)
+  x$art$table$value[2L] <- -30
+  next_feedback <- x$policy$checkpoint(x$ask)$feedback
+  expect_match(next_feedback, "denominators")
+  expect_false(grepl("signs differ", next_feedback))
+  x$art$table$n[1L] <- 1
+  x$art$table$value[2L] <- 100
+  expect_match(x$policy$checkpoint(x$ask)$feedback, "margin")
+  expect_false(x$policy$confirm(x$answer))
+})
