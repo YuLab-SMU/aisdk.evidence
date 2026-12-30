@@ -18,7 +18,8 @@ analysis_review(
   judge = model,
   caption = judge,
   max_tokens = c(3000L, 1400L, 1800L),
-  referee = model
+  referee = model,
+  probe = FALSE
 )
 }
 \arguments{
@@ -57,6 +58,13 @@ of one and the absolute reference value.}
 first disagreement, generate a new calculation without disclosing
 either answer. If the two references disagree, a third must match
 one of them. A worker vote alone cannot settle a disagreement.}
+
+\item{probe}{If TRUE, require a raw R script in the artifact field
+\code{script} (at most 65536 bytes). Run this untrusted script and
+the independent program separately on a reordered subset with about
+one tenth of rows removed. Compare the two tables before chart review.
+Use only for analyses defined on such subsets, with a runner that
+safely isolates both programs. Empty reference tables block approval.}
 }
 \value{
 An aisdk delivery review. Keep it live for read-only confirmation.

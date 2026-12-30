@@ -85,10 +85,22 @@ review_table <- function(x, columns) {
       any(x$n <= 0 | x$n != floor(x$n))) stop("Invalid measurements.")
   x <- x[order(x$group), , drop = FALSE]
   rownames(x) <- NULL
+  attr(x, "sample") <- NULL
   x
 }
 
-review_reference <- function(data, question, model, runner, ask, max_tokens) {
+# A separate deterministic sample, unrelated to any benchmark replacement.
+# Reordering and removing observations can expose hidden dependence on row
+# order, fixed counts or a key that happens to be complete in the source.
+review_sample <- function(data) {
+  if (nrow(data) < 2L) stop("Need multiple observations for a sample replay.")
+  key <- digest::digest2int(paste0("sample-", seq_len(nrow(data))))
+  ids <- order(key, seq_len(nrow(data)), na.last = TRUE)
+  keep <- ids[-seq_len(max(1L, floor(length(ids) / 10)))]
+  data[keep, , drop = FALSE]
+}
+
+review_reference <- function(data, question, model, runner, ask, max_tokens, sample = NULL) {
   schema <- vapply(data, function(col) {
     paste(class(col)[1L], if (anyNA(col)) "with missing observations" else "")
   }, "")
@@ -106,12 +118,18 @@ review_reference <- function(data, question, model, runner, ask, max_tokens) {
     sep = "\n")
   calculate <- function(instruction) {
     code <- review_unfence(ask(model, list(list(role = "user", content = instruction)), max_tokens))
-    tryCatch(review_table(runner(code, data), c("group", "n", "value")), error = function(e) NULL)
+    tryCatch({
+      calculate_on <- function(x) review_table(runner(code, x), c("group", "n", "value"))
+      result <- calculate_on(data)
+      if (!is.null(sample)) attr(result, "sample") <- calculate_on(sample)
+      result
+    }, error = function(e) NULL)
   }
   target <- calculate(prompt)
   if (is.null(target)) {
     target <- calculate(paste(prompt, "The previous program failed to produce a valid table.",
-      "Use a simpler implementation. Double-check column names, types and output."))
+      "Use explicit for loops and a fresh results list. Combine the rows only once.",
+      "Double-check column names, types and output."))
   }
   if (is.null(target)) stop("Independent calculation unavailable.")
   target
@@ -139,6 +157,16 @@ review_mismatch <- function(actual, target, tolerance) {
   }
   if (length(issues)) {
     return(paste(c(issues, "Fix the script and regenerate the table and figure."), collapse = " "))
+  }
+  ref <- attr(target, "sample", exact = TRUE)
+  trial <- attr(actual, "sample", exact = TRUE)
+  if (xor(is.null(ref), is.null(trial))) stop("Missing sample result.")
+  if (!is.null(ref)) {
+    difference <- review_mismatch(trial, ref, tolerance)
+    if (!is.null(difference)) {
+      return(paste("Original data agree, but a reordered subset failed.",
+                   "Check assumptions about row positions, complete keys and fixed counts.", difference))
+    }
   }
   NULL
 }

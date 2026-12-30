@@ -32,6 +32,12 @@
 #'   either answer. If the two references disagree, a third must match
 #'   one of them. A worker vote alone cannot settle a disagreement.
 #' @param max_tokens Output token limits for code, vision and prose.
+#' @param probe If TRUE, require a raw R script in the artifact field
+#'   \code{script} (at most 65536 bytes). Run this untrusted script and
+#'   the independent program separately on a reordered subset with about
+#'   one tenth of rows removed. Compare the two tables before chart review.
+#'   Use only for analyses defined on such subsets, with a runner that
+#'   safely isolates both programs. Empty reference tables block approval.
 #' @details Supports up to 100 positive measurements in separate solid
 #'   vertical bars on white, ordered by ascending key. Require a descriptive
 #'   title, category labels, linear zero baseline and units. Evidence must
@@ -47,12 +53,14 @@
 analysis_review <- function(data, question, artifacts, model, runner, unit, group = "group",
                             columns = c("group", "n", "value"), tolerance = 1e-7,
                             vision = model, judge = model, caption = judge,
-                            max_tokens = c(3000L, 1400L, 1800L), referee = model) {
+                            max_tokens = c(3000L, 1400L, 1800L), referee = model,
+                            probe = FALSE) {
   if (!all(c("delivery_review", "verify_prose") %in% getNamespaceExports("aisdk")) ||
       !"instructions" %in% names(formals(getExportedValue("aisdk", "delivery_review")))) {
     stop("Update aisdk to a version with delivery_review() and verify_prose().")
   }
-  if (!is.function(artifacts) || !is.function(runner) || !review_string(question) ||
+  if (!is.logical(probe) || length(probe) != 1L || is.na(probe) ||
+      !is.function(artifacts) || !is.function(runner) || !review_string(question) ||
       !review_string(unit) || !is.character(columns) || length(columns) != 3L ||
       anyDuplicated(columns) || anyNA(columns) || any(!nzchar(columns)) ||
       !is.numeric(tolerance) || length(tolerance) != 1L || !is.finite(tolerance) ||
@@ -72,6 +80,7 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
     stop("Supply a nonempty source with a known group column or set group = NULL.")
   }
   original <- review_hash(raw)
+  sample <- if (probe) review_sample(raw)
   groups <- if (!is.null(group)) unique(as.character(raw[[group]]))
   observed <- if (!is.null(group)) sum(!is.na(groups)) else NA_integer_
   cache <- new.env(parent = emptyenv())
@@ -85,10 +94,33 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
     }
     actual <- tryCatch(review_table(item[["table"]], columns), error = function(e) NULL)
     if (is.null(actual)) return(list(feedback = "Check the key, count and value columns for missing, duplicate or invalid entries."))
+    script_id <- NULL
+    if (probe) {
+      script <- item[["script"]]
+      if (!is.raw(script) || !length(script) || length(script) > 65536L) {
+        stop("Missing or oversized script for subset replay.")
+      }
+      script_id <- review_hash(script)
+      if (!identical(script_id, cache$script_id)) {
+        if (is.null(ask)) return(NULL)
+        cache$approved <- NULL
+        cache$subset <- tryCatch({
+          code <- rawToChar(script)
+          if (!review_string(code)) stop("Invalid source.")
+          review_table(runner(code, sample), columns)
+        }, error = function(e) NULL)
+        cache$script_id <- script_id
+      }
+      if (is.null(cache$subset)) {
+        return(list(feedback = paste("Your script failed to return a valid table on a reordered subset.",
+          "Handle missing rows, changed groups and counts. Use input.csv alone.")))
+      }
+      attr(actual, "sample") <- cache$subset
+    }
     if (is.null(cache$target)) {
       if (is.null(ask)) return(NULL)
       resolve <- function(reader, instruction) {
-        review_reference(raw, paste(question, instruction), reader, runner, ask, max_tokens[1L])
+        review_reference(raw, paste(question, instruction), reader, runner, ask, max_tokens[1L], sample)
       }
       target <- resolve(model, "")
       cache$calculations <- 1L
@@ -115,7 +147,7 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
     }
     difference <- review_mismatch(actual, cache$target, tolerance)
     if (!is.null(difference)) return(list(feedback = difference))
-    revision <- review_hash(list(original, question, cache$facts, item[["revision"]],
+    revision <- review_hash(list(original, question, cache$facts, item[["revision"]], script_id,
                                  item[["table"]], item[["plot"]]))
     if (!identical(revision, cache$revision)) {
       if (is.null(ask)) return(NULL)
@@ -139,6 +171,7 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
     if (!review_string(checkpoint(NULL))) stop("Evidence unavailable.")
     result <- review_answer(text, cache$facts, question, judge, ask, max_tokens[3L], cache$revision)
     attr(result, "claim_audit")$calculations <- cache$calculations
+    attr(result, "claim_audit")$sample_checked <- probe
     if (isTRUE(result)) cache$approved <- list(text = review_hash(text), verdict = result)
     result
   }
