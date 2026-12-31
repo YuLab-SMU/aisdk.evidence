@@ -82,3 +82,25 @@ test_that("only a cited replay result can cover a registered check", {
   expect_true(isTRUE(verdict))
   expect_identical(attr(verdict, "claim_audit")$replay, c(FALSE, TRUE, FALSE))
 })
+
+test_that("a final item in a list can ask for a limitation", {
+  expect_true(review_requests_caveat(
+    "Report the winner, its sample size, the difference in minutes, and a limitation."))
+  expect_true(review_requests_caveat(
+    "Give the full estimate for each of the months and one specific caveat."))
+  expect_false(review_requests_caveat(
+    "Report every total and one optional caveat."))
+  expect_false(review_requests_caveat(
+    "Give the estimated quantity for each region, but do not include a caveat."))
+})
+
+test_that("the full set of alternative leaders is required at ties", {
+  tab <- data.frame(group = 1:2, n = 3L, value = c(8, 12))
+  f <- review_facts(tab, 2, "km")
+  f$comparison <- list(task = "Compute totals in km.",
+                       facts = review_facts(transform(tab, value = 20), 2, "km"))
+  ask <- function(...) '{"s1":["supported",2],"s2":["supported",1],"coverage":"supported"}'
+  result <- review_answer("Group 2 led at 12 km. Alternative group 1 led at 20 km.",
+    f, "Report leaders in km.", NULL, ask, 500L, "v3")
+  expect_false(isTRUE(result))
+})

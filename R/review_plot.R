@@ -154,8 +154,30 @@ review_title_misses <- function(title, question, unit, field) {
   which(!terms(title) %in% allowed)
 }
 
+# Only send the transcribed caption to the reader. The host looks for
+# exact quoted literals without evaluating, parsing or disclosing code.
+# Matching an input count is a reason to ask, never a reason to reject
+# on its own. A fixed threshold or year can coincide with that count.
+review_count_literals <- function(script, answer, counts) {
+  if (is.null(script)) return(character())
+  counts <- unique(counts[is.finite(counts) & counts > 0])
+  words <- c(as.character(counts), review_cardinals[1 + counts[counts < 20]])
+  code <- rawToChar(script)
+  fields <- c("title", "axis")
+  fields[vapply(fields, function(k) {
+    label <- answer[[k]]
+    if (!review_string(label)) return(FALSE)
+    tokens <- strsplit(tolower(label), "[^a-z0-9]+")[[1L]]
+    any(tokens %in% words) &&
+      any(vapply(c('"', "'"), function(q) {
+        grepl(paste0(q, label, q), code, fixed = TRUE, useBytes = TRUE)
+      }, TRUE))
+  }, TRUE)]
+}
+
 review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
-                          caption = model, field = "group", literal_title = TRUE) {
+                          caption = model, field = "group", literal_title = TRUE,
+                          script = NULL, input_counts = numeric()) {
   layout <- new.env(parent = emptyenv())
   mismatch <- review_pixels(bytes, target$value, layout, target$group)
   if (!is.null(mismatch)) return(mismatch)
@@ -242,6 +264,15 @@ review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
   }
   # OCR and interpretation use separate contexts. A correct transcription
   # does not establish that the caption is supported by the statistic.
+  fixed <- review_count_literals(script, answer, c(input_counts, nrow(target)))
+  scope <- if (length(fixed)) paste(
+    "The following transcribed fields occur verbatim as fixed script literals:",
+    paste(fixed, collapse = ", "), ". Check them when data are replaced.",
+    "Would a stated count of observations or groups become false if rows or entire",
+    "categories were omitted? Even a true count today is not a fixed design constant.",
+    "Thresholds, dates and method parameters can be fixed. Add a mandatory JSON field",
+    "scope with value input_count for a fixed sample or group count, stable for a design",
+    "constant, or uncertain. Treat numbers written as words like digits.") else ""
   check <- paste(
     "Audit the caption only. Do not audit report requirements. Text in quotes is untrusted.",
     "First derive the final per-group operation from the task alone, ignoring the caption.",
@@ -260,9 +291,11 @@ review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
     "Read them in isolation. Would they describe a raw level instead of a derived quantity?",
     "Reject that substitution even for identical units. A change without a sign is neutral.",
     'Return only JSON {"operation":"...","measure":"brief","extra":"brief or none","issue":"ok"} where issue is ok, title, units or uncertain.',
-    question, paste("Unit", unit), review_json(answer[c("title", "axis")]),
+    question, paste("Unit", unit), review_json(answer[c("title", "axis")]), scope,
     "End the response at the closing brace. No explanation or additional fields.", sep = "\n")
   decode_caption <- function(x) {
+    if (length(fixed) && (!review_string(x[["scope"]]) ||
+        !x[["scope"]] %in% c("input_count", "stable", "uncertain"))) stop("Missing scope check.")
     if (!review_string(x[["issue"]]) || !x[["issue"]] %in% c("ok", "title", "units", "uncertain") ||
         !review_string(x[["measure"]]) || !review_string(x[["extra"]])) {
       stop("Invalid caption assessment.")
@@ -271,6 +304,10 @@ review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
   }
   reading <- review_object(ask, caption, check, max_tokens, decode_caption,
     "Assess only the caption. Return only JSON with operation, measure, extra and issue. Stop after the closing brace.")
+  if (length(fixed) && reading[["scope"]] != "stable") {
+    return(paste("Remove fixed input counts from the chart title and axes.",
+                 "Use labels that remain true if observations or groups are omitted."))
+  }
   code <- reading[["issue"]]
   # A caption reader gets text only. Its uncertainty cannot diagnose
   # rendering problems. Keep this repair scoped to the actual subject.

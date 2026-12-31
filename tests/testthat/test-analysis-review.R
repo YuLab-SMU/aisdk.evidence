@@ -833,3 +833,26 @@ test_that("a rank column is distinct from a measurement and from a category call
   expect_true(review_numbers("Rank 32 (group 32) had 76.30 kg.", z, 2, "Compare ranks (group)."))
   expect_true(review_numbers("Rank 2, group 32.", z, 2, "Report output."))
 })
+
+test_that("a literal cohort size needs a scope judgment while a design value may be stable", {
+  x <- audit_fixture()
+  x$labels <- sub('"Mean"', '"Mean across two sites"', x$labels, fixed = TRUE)
+  x$caption <- '{"operation":"mean","measure":"mean","extra":"none","issue":"ok","scope":"input_count"}'
+  tab <- x$art$table[2:1, ]
+  check <- function(script) review_visual(x$art$plot, tab, "Mean across two sites in km.",
+    "km", "image", x$ask, 300L, "title", script = charToRaw(script), input_counts = 3)
+  issue <- check('plot(z, main="Mean across two sites") # worker-only text')
+  expect_match(issue, "fixed input counts")
+  expect_length(x$requests, 2L)
+  expect_false(grepl("worker-only", x$requests[[2]][[1]]$content, fixed = TRUE))
+  expect_match(x$requests[[2]][[1]]$content, "input_count")
+  x$caption <- sub("input_count", "stable", x$caption)
+  expect_null(check("plot(z, main='Mean across two sites')"))
+  x$caption <- sub(',"scope":"stable"', "", x$caption)
+  expect_null(check('plot(z, main=paste("Mean across", count, "sites"))'))
+  expect_error(check("plot(z, main='Mean across two sites')"), "scope")
+  expect_equal(review_count_literals(charToRaw("axis('Length 7 cm')"),
+    list(axis = "Length 7 cm", title = "Measurement"), c(NA, 7L)), "axis")
+  expect_length(review_count_literals(charToRaw("axis('Length 17 cm')"),
+    list(axis = "Length 17 cm", title = "Measurement"), 7L), 0L)
+})

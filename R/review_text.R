@@ -485,8 +485,14 @@ review_eligibility <- function(span, question, facts, ids) {
 # and optional or negated requirements to the general semantic check.
 review_requests_caveat <- function(question) {
   clauses <- strsplit(tolower(question), "[.!?;\\n]", perl = TRUE)[[1L]]
-  request <- paste0("\\b(?:include|give|name|mention|describe|state|identify|explain|discuss|note|provide)",
-                    "(?:[ -]+[a-z0-9]+){0,5}\\s+(?:limitations?|caveats?)\\b")
+  verb <- paste0("\\b(?:include|give|name|mention|describe|state|identify|explain|",
+                 "discuss|note|provide|report|list)\\b")
+  noun <- "(?:limitations?|caveats?)\\b"
+  # A long list of outputs can separate the verb from its final object.
+  direct <- paste0(verb, "(?:[ -]+[a-z0-9]+){0,5}\\s+", noun)
+  last <- paste0(verb, ".{0,400}(?:,\\s*|\\band\\s+)(?:and\\s+)?(?:a|one)\\s+",
+                 "(?:[a-z-]+\\s+){0,3}", noun)
+  request <- paste(direct, last, sep = "|")
   negative <- "\\b(?:not|no|never|without|optional|optionally|may|needn.t|don.t|if|unless|avoid)\\b"
   any(grepl(request, clauses, perl = TRUE) & !grepl(negative, clauses, perl = TRUE))
 }
@@ -560,7 +566,8 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
       if (!is.null(facts$comparison)) paste(
         "For the sentence starting with Alternative check its leader and value ONLY",
         "against comparison.facts. All other result values refer to primary rows.",
-        "The same row indices map to the same groups. Verify whether the winner changed."),
+        "The same row indices map to the same groups. Cite all leaders, and every other",
+        "group mentioned in the span. Check all their figures and whether the winner changed."),
       if (!is.null(facts$verified_replays)) paste(
         "The host independently reran the submitted script for each verified_replays label.",
         "For those checks only, unchanged results are verified. Add a top-level replay field",
@@ -613,6 +620,7 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
           comparison <- facts$comparison
           facts <- comparison$facts
           question <- comparison$task
+          if (!all(which(facts$rows$rank == 1) %in% ids)) return("missing")
           if (!review_alternative(spans[[key]], facts$rows[ids, , drop = FALSE])) return("value")
         }
         if (!review_premise(spans[[key]], question)) return("unsupported")

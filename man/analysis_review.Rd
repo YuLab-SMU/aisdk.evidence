@@ -107,8 +107,9 @@ actual image without the table. A separate text call compares every
 sentence with the independent rows. These requests share the worker's
 model budget and deadline. Budget for at least three artifact checks
 and two pairs of writing and verification calls, in addition to work
-with tools. The second pair is used only for correction. A run that
-cannot afford the remaining checks and both pairs stops before drafting.
+with tools. The second pair allows a correction. With a supporting
+aisdk version, a specific artifact defect may use that pair for a last
+repair. The required report and final verification stay reserved.
 }
 \details{
 Supports up to 100 positive measurements in separate solid
@@ -118,6 +119,10 @@ fit the worker checkpoint (8192 characters). Only use non-sensitive
 data suitable for the selected models. The plot, aggregate evidence,
 prose, schema and question may leave the host. Model agreement cannot
 prove a method correct. The two calculations may share a misconception.
+With subset replay, matching count words in a literal chart label
+prompt an extra scope check during caption review. This heuristic
+cannot catch all dynamically constructed labels or replace a review
+of charts rendered on other data.
 Unsupported designs and ambiguous reviews can block delivery.
 Comparison and replay requirements must be registered by the host.
 Checks for explicit admissions of missing work and the additional
