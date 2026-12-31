@@ -20,7 +20,9 @@ analysis_review(
   max_tokens = c(3000L, 1400L, 1800L),
   referee = model,
   probe = FALSE,
-  literal_title = TRUE
+  literal_title = TRUE,
+  comparison = NULL,
+  invariants = list()
 )
 }
 \arguments{
@@ -72,6 +74,20 @@ safely isolates both programs. Empty reference tables block approval.}
 letters to come from the question, unit, key field or neutral connecting
 words. A conservative guard against invented subjects. Set FALSE for
 translated titles or to allow synonyms. Semantic review still applies.}
+
+\item{comparison}{Optional self-contained question specifying an
+alternative calculation with the same group keys, sample counts
+and unit. Supply the method, never the answer. Two separate reference
+calls must agree. Budget two additional checks within the existing
+limit. The report must identify the alternative leader and value
+in one sentence beginning with the word Alternative.}
+
+\item{invariants}{Up to three named, trusted host functions of the input
+that return changed data frames with the same columns. Requires
+\code{probe = TRUE}. Use short, non-sensitive descriptions as names.
+Each transformation must preserve every reported count and value.
+All programs must demonstrate this on separate copies. Never
+supply model-generated functions or accept them from a worker.}
 }
 \value{
 An aisdk delivery review. Keep it live for read-only confirmation.
@@ -103,4 +119,9 @@ data suitable for the selected models. The plot, aggregate evidence,
 prose, schema and question may leave the host. Model agreement cannot
 prove a method correct. The two calculations may share a misconception.
 Unsupported designs and ambiguous reviews can block delivery.
+Comparison and replay requirements must be registered by the host.
+Checks for explicit admissions of missing work and the additional
+report structure assume English prose. Keep the principal measurement
+and extra calculation in separate sentences. The audit includes
+\code{alternative} and \code{replay} span flags when enabled.
 }

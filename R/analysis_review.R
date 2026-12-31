@@ -42,6 +42,18 @@
 #'   both pairs of tables before chart review using the same programs.
 #'   Use only for analyses defined on such subsets, with a runner that
 #'   safely isolates both programs. Empty reference tables block approval.
+#' @param comparison Optional self-contained question specifying an
+#'   alternative calculation with the same group keys, sample counts
+#'   and unit. Supply the method, never the answer. Two separate reference
+#'   calls must agree. Budget two additional checks within the existing
+#'   limit. The report must identify the alternative leader and value
+#'   in one sentence beginning with the word Alternative.
+#' @param invariants Up to three named, trusted host functions of the input
+#'   that return changed data frames with the same columns. Requires
+#'   \code{probe = TRUE}. Use short, non-sensitive descriptions as names.
+#'   Each transformation must preserve every reported count and value.
+#'   All programs must demonstrate this on separate copies. Never
+#'   supply model-generated functions or accept them from a worker.
 #' @param literal_title For English titles, require words of four or more
 #'   letters to come from the question, unit, key field or neutral connecting
 #'   words. A conservative guard against invented subjects. Set FALSE for
@@ -54,6 +66,11 @@
 #'   prose, schema and question may leave the host. Model agreement cannot
 #'   prove a method correct. The two calculations may share a misconception.
 #'   Unsupported designs and ambiguous reviews can block delivery.
+#'   Comparison and replay requirements must be registered by the host.
+#'   Checks for explicit admissions of missing work and the additional
+#'   report structure assume English prose. Keep the principal measurement
+#'   and extra calculation in separate sentences. The audit includes
+#'   \code{alternative} and \code{replay} span flags when enabled.
 #' @return An aisdk delivery review. Keep it live for read-only confirmation.
 #'   The approved audit links span indices to independent row numbers
 #'   and a digest of this revision. Row numbers follow ascending group key.
@@ -66,7 +83,8 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
                             columns = c("group", "n", "value"), tolerance = 1e-7,
                             vision = model, judge = model, caption = judge,
                             max_tokens = c(3000L, 1400L, 1800L), referee = model,
-                            probe = FALSE, literal_title = TRUE) {
+                            probe = FALSE, literal_title = TRUE,
+                            comparison = NULL, invariants = list()) {
   if (!all(c("delivery_review", "verify_prose") %in% getNamespaceExports("aisdk")) ||
       !"checkpoint_calls" %in% names(formals(getExportedValue("aisdk", "delivery_review")))) {
     stop("Update aisdk to a version with delivery_review() and verify_prose().")
@@ -81,6 +99,9 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
       any(!is.finite(max_tokens) | max_tokens <= 0 | max_tokens != floor(max_tokens))) {
     stop("Invalid analysis review settings.")
   }
+  if (!is.null(comparison) && (!review_string(comparison) || nchar(comparison) > 1500L)) {
+    stop("Supply a short, self-contained comparison question.")
+  }
   force(model)
   force(vision)
   force(judge)
@@ -93,10 +114,27 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
     stop("Supply a nonempty source with a known group column or set group = NULL.")
   }
   original <- review_hash(raw)
-  samples <- if (probe) list(review_sample(raw), review_sample(raw, alternate = TRUE))
+  controls <- review_controls(raw, invariants, probe)
+  if (!identical(review_hash(source_data()), original)) stop("Source changed.")
+  checks <- names(controls)
+  control_id <- if (length(checks)) review_hash(controls)
+  samples <- if (probe) c(list(review_sample(raw), review_sample(raw, alternate = TRUE)), controls)
   groups <- if (!is.null(group)) unique(as.character(raw[[group]]))
   observed <- if (!is.null(group)) sum(!is.na(groups)) else NA_integer_
   cache <- new.env(parent = emptyenv())
+  display_facts <- function(display) {
+    # Keep evidence IDs in key order. Sort only the writer's view by rank.
+    display$rows <- display$rows[order(display$rows$rank), , drop = FALSE]
+    display$rows$row <- NULL
+    display$weakest_n <- NULL
+    names(display)[names(display) == "qualified"] <- "qualified_groups"
+    names(display)[names(display) == "observed"] <- "observed_groups"
+    if (!is.null(display$comparison)) {
+      alt <- display$comparison$facts$rows
+      display$comparison$facts <- alt[order(alt$rank), c("group", "value", "rank")]
+    }
+    review_json(display)
+  }
   checkpoint <- function(ask) {
     if (!identical(review_hash(source_data()), original)) stop("Source changed.")
     item <- artifacts()
@@ -130,6 +168,9 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
       }
       attr(actual, "sample") <- cache$subset
     }
+    if (!review_invariant(actual, checks, tolerance)) {
+      return(list(feedback = "A required input transformation changed your table. Correct the calculation."))
+    }
     if (is.null(cache$target)) {
       if (is.null(ask)) return(NULL)
       resolve <- function(reader, instruction) {
@@ -155,29 +196,27 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
       if (any(target$value <= 0) || (!is.null(group) && !all(as.character(target$group) %in% groups))) {
         stop("Reference outside the supported design.")
       }
+      if (!review_invariant(target, checks, tolerance)) stop("Reference violates an invariant.")
       cache$facts <- review_facts(target, observed, unit)
+      if (length(checks)) cache$facts$verified_replays <- checks
       cache$target <- target
-      # Place facts for a subject together. Reorder only the writer's
-      # display. Evidence IDs and the judge's table stay in key order.
-      display <- cache$facts
-      # Row IDs, the minimum n and unlabelled group totals are
-      # for the judge. They are not sample counts or display categories.
-      display$rows <- display$rows[order(display$rows$rank), , drop = FALSE]
-      display$rows$row <- NULL
-      display$weakest_n <- NULL
-      names(display)[names(display) == "qualified"] <- "qualified_groups"
-      names(display)[names(display) == "observed"] <- "observed_groups"
-      cache$display <- review_json(display)
     }
     difference <- review_mismatch(actual, cache$target, tolerance)
     if (!is.null(difference)) return(list(feedback = difference))
-    revision <- review_hash(list(original, question, cache$facts, item[["revision"]], script_id,
-                                 item[["table"]], item[["plot"]]))
+    fingerprint <- function() review_hash(list(original, question, control_id, cache$facts,
+      item[["revision"]], script_id, item[["table"]], item[["plot"]]))
+    revision <- fingerprint()
     if (!identical(revision, cache$revision)) {
       if (is.null(ask)) return(NULL)
       cache$approved <- NULL
       issue <- review_visual(item[["plot"]], cache$target, question, unit, vision,
                              ask, max_tokens[2L], caption, columns[[1L]], literal_title)
+      if (is.null(issue) && !is.null(comparison) && is.null(cache$facts$comparison)) {
+        cache$facts$comparison <- review_comparison(raw, comparison, cache$target, observed, unit,
+          list(model, referee), runner, ask, max_tokens[1L], samples, tolerance, checks)
+        cache$calculations <- cache$calculations + 2L
+        revision <- fingerprint()
+      }
       cache$evidence <- if (is.null(issue)) {
         paste("The host verified the table and rendered chart by independent calculation.",
               "Files finished. Return short plain prose with exactly the requested findings.",
@@ -187,7 +226,12 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
               "Avoid optional comparisons, totals and interpretations. Check every requested item.",
               "If asked for a limitation, label it explicitly. State in one sentence how a specific",
               "rule limits the scope. Do not infer actual removals, causes or adequacy.",
-              cache$display, "Revision", revision, sep = "\n")
+              if (!is.null(comparison)) paste("Write one separate sentence starting with Alternative.",
+                "State its method, winning group and value from comparison.facts, and whether the leader changes.",
+                "Keep primary figures out of this sentence. Use no headings.") else "",
+              if (length(checks)) paste("The host reran your script on the verified_replays.",
+                "State that these checks left the table unchanged. Do not invent other actions.") else "",
+              display_facts(cache$facts), "Revision", revision, sep = "\n")
       } else list(feedback = issue)
       cache$revision <- revision
     }
@@ -199,6 +243,7 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
     result <- review_answer(text, cache$facts, question, judge, ask, max_tokens[3L], cache$revision)
     attr(result, "claim_audit")$calculations <- cache$calculations
     attr(result, "claim_audit")$sample_checked <- probe
+    if (length(checks)) attr(result, "claim_audit")$replay_count <- length(checks)
     if (isTRUE(result)) cache$approved <- list(text = review_hash(text), verdict = result)
     result
   }
@@ -223,7 +268,10 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
     'barplot(z[[3]],names.arg=z[[1]],col="steelblue",border=NA,las=1,main=title,ylab=axis); dev.off().',
     "Value axis: FINAL statistic with units, one short line.",
     if (literal_title) "Title: COPY a short phrase naming the subject verbatim from the task. No new words or acronyms.")
-  pending <- function() if (is.null(cache$target)) 3L else 2L
+  pending <- function() {
+    2L + as.integer(is.null(cache$target)) +
+      2L * as.integer(!is.null(comparison) && is.null(cache$facts$comparison))
+  }
   getExportedValue("aisdk", "delivery_review")(checkpoint, verify, confirm,
     instructions = guidance, checkpoint_calls = pending)
 }

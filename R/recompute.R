@@ -39,10 +39,14 @@ docker_reference <- function(image, timeout = 20L) {
       "-w", "/work", "--entrypoint=sleep", image, "120")))
     if (!grepl("^[0-9a-f]{64}$", id)) stop("Reference container unavailable.")
     on.exit(try(docker(c("rm", "-f", id)), silent = TRUE), add = TRUE)
+    # A separate unprivileged owner protects both files in sticky /work.
     for (name in c("input.csv", "reference.R")) {
-      docker(c("exec", "-i", id, "sh", "-c", 'cat > "$1"', "put", name),
+      docker(c("exec", "-i", "--user", "1001:1001", id, "sh", "-ec",
+               'umask 022; cat > "$1"; chmod 0644 "$1"', "put", name),
              stdin = file.path(scratch, name))
     }
+    docker(c("exec", id, "sh", "-ec",
+             "test -k . && test -r input.csv && test ! -w input.csv"))
     # A second exec retrieves only a bounded regular CSV. Never deserialize
     # R objects or copy archives created by the untrusted program.
     docker(c("exec", id, "sh", "-c",
