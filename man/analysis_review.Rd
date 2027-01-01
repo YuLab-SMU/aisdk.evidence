@@ -24,7 +24,8 @@ analysis_review(
   comparison = NULL,
   invariants = list(),
   inspect_source = FALSE,
-  record_queries = FALSE
+  record_queries = FALSE,
+  propositions = FALSE
 )
 }
 \arguments{
@@ -121,6 +122,15 @@ in the sandbox. Supports missingness, duplicates and comparisons
 with zero. The audit stores the observation and witness separately.
 Broad, ambiguous or unsupported assertions can still be refused.
 The second reader retains its veto. Disabled by default.}
+
+\item{propositions}{Opt in to host-compiled English source assertions
+and evidence-addressed review. Requires record_queries, numeric
+group keys and a separate reviewer context. Supports one explicit
+group and field per raw assertion, with a count, presence or absence
+predicate. For example, "In group 7, cost has 3 distinct values."
+Excludes comparison and invariant reports. At most 32 spans. Both
+readers must agree to release. An unsubstantiated objection leaves
+the report unverified. Stored judgments can quote parts of the text.}
 }
 \value{
 An aisdk delivery review. Keep it live for read-only confirmation.

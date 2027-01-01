@@ -519,7 +519,10 @@ review_caveat_span <- function(id, spans, codes) {
 }
 
 review_answer <- function(text, facts, question, model, ask, max_tokens, revision, records = NULL,
-                          source = NULL, runner = NULL, critic = NULL, record_queries = FALSE) {
+                          source = NULL, runner = NULL, critic = NULL, record_queries = FALSE,
+                          propositions = FALSE) {
+  if (propositions) return(proposition_review(text, facts, question, model, ask, max_tokens,
+                                              revision, records, source, runner, critic))
   links <- new.env(parent = emptyenv())
   judge <- function(spans) {
     links$controls <- links$counts <- stats::setNames(integer(length(spans)), names(spans))
