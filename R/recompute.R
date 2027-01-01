@@ -190,13 +190,14 @@ review_tag_conflict <- function(code, tag) {
 }
 
 review_reference <- function(data, question, model, runner, ask, max_tokens, samples = NULL,
-                             capture = FALSE) {
+                             capture = FALSE, positive = FALSE, allowed_groups = NULL) {
   schema <- vapply(data, function(col) {
     paste(class(col)[1L], if (anyNA(col)) "with missing observations" else "")
   }, "")
   prompt <- paste(
     "Independently implement the requested statistic in base R. Return ONLY a complete R script.",
     'Begin with dat <- read.csv("input.csv", check.names=FALSE). No packages, graphics or narrative.',
+    "Keep the script concise (under 40 lines, minimal comments).",
     "Write result.csv via write.csv(...,row.names=FALSE), columns group,n,value only.",
     "Use the requested category key and eligible sample size. Preserve full precision.",
     "Apply the exact order of operations. Handle ties, absent pairs and missing values.",
@@ -207,6 +208,17 @@ review_reference <- function(data, question, model, runner, ask, max_tokens, sam
     "Do not rely on implicit expansion of matrix-valued columns. Check the three headers.",
     sep = "\n")
   diagnostic <- new.env(parent = emptyenv())
+  validate_domain <- function(tab) {
+    if (isTRUE(positive) && any(tab$value <= 0)) {
+      diagnostic$domain <- "positive"
+      stop("Nonpositive measurement.")
+    }
+    if (!is.null(allowed_groups) && !all(as.character(tab$group) %in% allowed_groups)) {
+      diagnostic$domain <- "groups"
+      stop("Unexpected group key.")
+    }
+    tab
+  }
   calculate <- function(instruction, require_tag = FALSE) {
     code <- review_program(ask(model, list(list(role = "user", content = instruction)), max_tokens))
     if (is.null(code)) return(NULL)
@@ -220,14 +232,15 @@ review_reference <- function(data, question, model, runner, ask, max_tokens, sam
       return(FALSE)
     }
     tryCatch({
-      calculate_on <- function(x) review_table(runner(code, x), c("group", "n", "value"))
+      calculate_on <- function(x) validate_domain(review_table(runner(code, x), c("group", "n", "value")))
       result <- if (capture && isTRUE(attr(runner, "aisdk_capture", exact = TRUE))) {
         observed <- runner(code, data, capture = TRUE)
-        table <- review_table(observed, c("group", "n", "value"))
+        table <- validate_domain(review_table(observed, c("group", "n", "value")))
         attr(table, "operands") <- attr(observed, "operands", exact = TRUE)
         table
       } else calculate_on(data)
       attr(result, "operation") <- tag
+      attr(result, "code") <- code
       if (!is.null(samples)) attr(result, "sample") <- lapply(samples, calculate_on)
       result
     }, error = function(e) NULL)
@@ -252,7 +265,13 @@ review_reference <- function(data, question, model, runner, ask, max_tokens, sam
       "Include geometric means under mean. Match the final statistic. Choose from", paste(review_operations, collapse = ", ")),
       require_tag = TRUE)
   } else if (is.null(target)) {
+    domain_hint <- if (identical(diagnostic$domain, "positive")) {
+      "Measurements must be strictly positive. Check absolute value / magnitude placement and sign."
+    } else if (identical(diagnostic$domain, "groups")) {
+      "Group keys must match the observed input groups."
+    } else ""
     target <- calculate(paste(prompt, "The previous program failed to produce a valid table.",
+      domain_hint,
       "Use explicit for loops and a fresh results list. Combine the rows only once.",
       "Double-check column names, types and output."))
   }

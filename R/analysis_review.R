@@ -242,7 +242,8 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
         key <- review_hash(instruction)
         if (is.null(cache$attempts[[key]])) {
           value <- review_reference(raw, paste(question, instruction), reader, runner, ask,
-                                    max_tokens[1L], samples, capture = inspect_source)
+                                    max_tokens[1L], samples, capture = inspect_source,
+                                    positive = TRUE, allowed_groups = groups)
           cache$attempts[[key]] <- value
         }
         cache$attempts[[key]]
@@ -254,8 +255,10 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
                                          "Check the unit counted and every eligibility boundary."))
         cache$calculations <- 2L
         if (!is.null(review_mismatch(second, target, tolerance))) {
-          third <- resolve(referee, paste("Implement from first principles with explicit loops.",
-                                          "Verify each filter and the units of intermediate results."))
+          # Alternate back to model on the third calculation for cross-model
+          # diversity and lower latency before falling back to referee.
+          third <- resolve(model, paste("Implement from first principles with explicit loops.",
+                                        "Verify each filter and the units of intermediate results."))
           cache$calculations <- 3L
           if (is.null(review_mismatch(third, second, tolerance))) {
             target <- second
@@ -279,6 +282,11 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
       cache$facts <- review_facts(target, observed, unit)
       if (length(checks)) cache$facts$verified_replays <- checks
       if (inspect_source) cache$records <- review_records(raw, target, group)
+      if (propositions) {
+        cache$properties <- review_compute_properties(
+          raw, attr(target, "code", exact = TRUE), target, group, runner, tolerance, columns
+        )
+      }
       cache$target <- target
       cache$attempts <- NULL
     }
@@ -317,7 +325,8 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
       }
       issue <- review_visual(item[["plot"]], cache$target, question, unit, vision,
                              ask, max_tokens[2L], caption, columns[[1L]], literal_title,
-                             if (probe) item[["script"]], c(observed, nrow(raw)), cache$reading, reclassify)
+                             if (probe) item[["script"]], c(observed, nrow(raw)), cache$reading,
+                             reclassify, properties = if (propositions) cache$properties)
       if (is.null(issue) && !is.null(comparison) && is.null(cache$facts$comparison)) {
         cache$facts$comparison <- review_comparison(raw, comparison, cache$target, observed, unit,
           list(model, referee), runner, ask, max_tokens[1L], samples, tolerance, checks)
@@ -363,7 +372,13 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
                 "compute it on original input before filtering. Give each in its own sentence",
                 "with Group and numeric key, exact column name, count in digits and predicate.",
                 "Use precise terms such as missing, distinct, positive or zero values.",
-                "Never add unrequested raw claims. Use plain English without Markdown."),
+                "Never add unrequested raw claims. Use plain English without Markdown.",
+                if (!is.null(cache$properties) && isTRUE(cache$properties$structure$all_rows_equal_n) &&
+                    length(cache$properties$structure$exhaustive_splits) > 0L)
+                  sprintf("Host partition check: all %d original rows are included across groups (0 rows excluded by group assignment). Do not claim the grouping rule excludes input rows; state what the statistic cannot establish.",
+                          cache$properties$structure$total_rows) else "",
+                if (!is.null(cache$properties) && length(cache$properties$structure$crosstabs))
+                  "Host structure check: discrete input columns crossed with group have multiple levels inside each group; do not equate a group key with one level." else ""),
               display_facts(cache$facts), "Revision", revision,
               if (length(jobs)) cache$observation_brief,
               if (length(checks)) paste(
@@ -382,7 +397,9 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
     if (!review_string(checkpoint(NULL))) stop("Evidence unavailable.")
     result <- review_answer(text, cache$facts, question, judge, ask, max_tokens[3L], cache$revision,
                             cache$records, if (inspect_source) raw, if (inspect_source) runner,
-                            if (inspect_source) referee, record_queries, propositions)
+                            if (inspect_source) referee, record_queries, propositions,
+                            properties = if (propositions) cache$properties,
+                            code = if (propositions) attr(cache$target, "code", exact = TRUE))
     attr(result, "claim_audit")$calculations <- cache$calculations
     attr(result, "claim_audit")$sample_checked <- probe
     if (inspect_source) {
@@ -418,8 +435,8 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
     "Value axis: FINAL statistic with units, one short line.",
     "Separate labels from ticks.",
     "No fixed data or assertions of observed numbers in scripts.",
-    if (probe) "Omit counts from titles and axes, even spelled out.",
-    if (literal_title) "Title: COPY a short subject phrase from the task. No new words.")
+    if (probe) "Omit sample/group counts and number words (e.g. 'two') from titles and axes.",
+    if (literal_title) "Title: short phrase in task words naming the DERIVED outcome (not just raw inputs). No new words.")
   pending <- function() {
     2L + as.integer(is.null(cache$target)) +
       2L * as.integer(!is.null(comparison) && is.null(cache$facts$comparison))

@@ -15,21 +15,24 @@ proposition_requirements <- function(question, fields, group) {
                    "first|last|including|nonmissing|non-missing|not|no|either|both")) ||
         grepl("[;<>=/%]", line)) return(NULL)
     clean <- sub("[.?]$", "", line)
-    # Reserve the sole numeral for the group. Do not treat a threshold
-    # as an expected count. A placeholder activates exact-count parsing.
-    if (grepl("[0-9]", gsub("(?i)\\bgroup\\s+[0-9]+", "", clean, perl = TRUE))) return(NULL)
+    # Reserve the sole standalone numeral for the group (allowing digits inside
+    # identifier names such as gse1 or log2fc). Do not treat a threshold as an
+    # expected count. A placeholder activates exact-count parsing.
+    if (grepl("(?<![a-zA-Z0-9_])[0-9]", gsub("(?i)\\bgroup\\s+[0-9]+", "", clean, perl = TRUE),
+              perl = TRUE)) return(NULL)
     plan <- proposition_parse(paste(clean, "1"), fields, group)
     if (is.null(plan) || plan$op == "duplicate") return(NULL)
     # Disallow stray qualifiers. Match inflections of the actual field
     # as well as the small vocabulary for raw records and count requests.
     tokens <- function(s) {
-      x <- regmatches(tolower(s), gregexpr("[a-z]+", tolower(s), perl = TRUE))[[1L]]
+      x <- regmatches(tolower(s), gregexpr("[a-z]+[0-9]*", tolower(s), perl = TRUE))[[1L]]
       sub("([a-z]{2,})s$", "\\1", x)
     }
     allowed <- tokens(paste(plan$field, "a an the of in on for from to by with at group",
       "number count how many report give find compute calculate state provide",
       "also separately separate sentence before taking filtering screening eligibility",
-      "source original raw unfiltered uncollapsed table input data rows records values are is recorded observed",
+      "source original raw unfiltered uncollapsed table input data rows records values",
+      "are is have has contain recorded observed",
       "distinct unique missing absent blank null zero positive negative nonpositive nonnegative"))
     # A trailing pre-transformation marker describes the original scale.
     # Never drop a group, numeral or a second predicate when binding.
