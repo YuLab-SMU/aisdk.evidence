@@ -20,12 +20,13 @@ docker_reference <- function(image, timeout = 20L) {
   }
   force(image)
   force(timeout)
-  function(code, data) {
+  run <- function(code, data, capture = FALSE) {
     stopifnot(review_string(code), nchar(code, type = "bytes") <= 65536L, is.data.frame(data))
     scratch <- tempfile("audit-")
     if (!dir.create(scratch, mode = "0700")) stop("Cannot prepare a private directory.")
     on.exit(unlink(scratch, recursive = TRUE), add = TRUE)
     utils::write.csv(data, file.path(scratch, "input.csv"), row.names = FALSE)
+    if (capture) code <- review_instrument(code)
     writeLines(code, file.path(scratch, "reference.R"), useBytes = TRUE)
     docker <- function(args, stdin = NULL, seconds = 12) {
       processx::run("docker", args, stdin = stdin, timeout = seconds * 1000,
@@ -55,8 +56,16 @@ docker_reference <- function(image, timeout = 20L) {
     csv <- docker(c("exec", id, "timeout", "4", "sh", "-ec",
                     "test -f result.csv && test ! -L result.csv && head -c 65537 result.csv"))
     if (nchar(csv, type = "bytes") > 65536L) stop("Reference result too large.")
-    utils::read.csv(text = csv, check.names = FALSE, stringsAsFactors = FALSE)
+    output <- utils::read.csv(text = csv, check.names = FALSE, stringsAsFactors = FALSE)
+    if (capture) {
+      rows <- docker(c("exec", id, "timeout", "4", "sh", "-ec",
+        "if test -f reductions.csv && test ! -L reductions.csv; then head -c 8193 reductions.csv; fi"))
+      attr(output, "operands") <- review_operands(rows)
+    }
+    output
   }
+  attr(run, "aisdk_capture") <- TRUE
+  run
 }
 
 review_string <- function(x) {
@@ -136,6 +145,22 @@ review_program <- function(reply) {
   text
 }
 
+review_reduction <- function(rhs) {
+  # A scalar changes display units, not the identity of the outer
+  # reduction. Check balanced calls only. A ratio is a different operation.
+  scaled <- sub("^[0-9]+(?:[.][0-9]+)?\\s*\\*\\s*", "", rhs, perl = TRUE)
+  outer <- "^(?:base::|stats::)?(mean|median|sum|quantile|IQR|sd)\\("
+  name <- regmatches(scaled, regexec(outer, scaled, perl = TRUE))[[1L]]
+  if (length(name) && !grepl("['\"#\x60]", scaled)) {
+    ch <- strsplit(sub("^[^(]+", "", scaled), "", fixed = TRUE)[[1L]]
+    end <- which(cumsum((ch == "(") - (ch == ")")) == 0L)[1L]
+    if (!is.na(end) && all(ch[seq_along(ch) > end] %in% c(")", ",", " "))) {
+      return(if (name[2L] == "sd") "SD" else name[2L])
+    }
+  }
+  NULL
+}
+
 # A contradictory hint should cost the reference its existing code retry,
 # never send the worker back to edit a chart. This is a rejection-only
 # heuristic, not an R parser. Recognize a direct final value assignment
@@ -148,6 +173,8 @@ review_tag_conflict <- function(code, tag) {
   if (!length(assignments)) return(FALSE)
   last <- assignments[[length(assignments)]]
   rhs <- sub("^.*\\bvalue\\s*(?:=|<-)\\s*", "", last, perl = TRUE)
+  reduction <- review_reduction(rhs)
+  if (!is.null(reduction)) return(reduction != tag)
   direct <- "^(?:base::|stats::)?(mean|median|sum|quantile|IQR|sd)\\([^()]+\\)\\)*,?$"
   hit <- regmatches(rhs, regexec(direct, rhs, perl = TRUE))[[1L]]
   # A visible log-average followed by exponentiation is a geometric
@@ -162,7 +189,8 @@ review_tag_conflict <- function(code, tag) {
   length(hit) > 0L && tolower(hit[2L]) != tolower(tag)
 }
 
-review_reference <- function(data, question, model, runner, ask, max_tokens, samples = NULL) {
+review_reference <- function(data, question, model, runner, ask, max_tokens, samples = NULL,
+                             capture = FALSE) {
   schema <- vapply(data, function(col) {
     paste(class(col)[1L], if (anyNA(col)) "with missing observations" else "")
   }, "")
@@ -178,15 +206,27 @@ review_reference <- function(data, question, model, runner, ask, max_tokens, sam
     "Prefer explicit split/lapply with one data.frame per group, joined with do.call(rbind,...).",
     "Do not rely on implicit expansion of matrix-valued columns. Check the three headers.",
     sep = "\n")
+  diagnostic <- new.env(parent = emptyenv())
   calculate <- function(instruction, require_tag = FALSE) {
     code <- review_program(ask(model, list(list(role = "user", content = instruction)), max_tokens))
     if (is.null(code)) return(NULL)
     tag <- review_operation(code)
     if (require_tag && is.null(tag)) return(NULL)
-    if (review_tag_conflict(code, tag)) return(FALSE)
+    if (review_tag_conflict(code, tag)) {
+      values <- grep("\\bvalue\\s*(?:=|<-)", strsplit(code, "\n", fixed = TRUE)[[1L]],
+                     perl = TRUE, value = TRUE)
+      if (length(values)) diagnostic$reducer <- review_reduction(sub(
+        "^.*\\bvalue\\s*(?:=|<-)\\s*", "", utils::tail(values, 1L), perl = TRUE))
+      return(FALSE)
+    }
     tryCatch({
       calculate_on <- function(x) review_table(runner(code, x), c("group", "n", "value"))
-      result <- calculate_on(data)
+      result <- if (capture && isTRUE(attr(runner, "aisdk_capture", exact = TRUE))) {
+        observed <- runner(code, data, capture = TRUE)
+        table <- review_table(observed, c("group", "n", "value"))
+        attr(table, "operands") <- attr(observed, "operands", exact = TRUE)
+        table
+      } else calculate_on(data)
       attr(result, "operation") <- tag
       if (!is.null(samples)) attr(result, "sample") <- lapply(samples, calculate_on)
       result
@@ -198,11 +238,16 @@ review_reference <- function(data, question, model, runner, ask, max_tokens, sam
     "After write.csv you may append one R comment naming the final per-group statistic:",
     "# operation: NAME (use one of", paste(review_operations, collapse = ", "), ").",
     "Name the final statistic. Use mean for weighted, geometric and harmonic means.",
-    "Use other for a ratio of sums. Ignore intermediate operations.",
+    "A constant multiplier only changes units: for K * f(x) name f. When reducing transformed",
+    "observations, name the outer reduction. Use other for a ratio of sums.",
     "Return the entire R program, starting with read.csv."))
   if (identical(target, FALSE)) {
     target <- calculate(paste(prompt, "The operation comment contradicts the output calculation.",
       "Return a new complete program ending with # operation: NAME on its own line.",
+      if (!is.null(diagnostic$reducer)) paste(
+        "The previous outer reduction was", diagnostic$reducer,
+        "If you retain that reduction even after changing units, end with # operation:",
+        diagnostic$reducer),
       "Include geometric means under mean. Match the final statistic. Choose from", paste(review_operations, collapse = ", ")),
       require_tag = TRUE)
   } else if (is.null(target)) {
@@ -212,6 +257,12 @@ review_reference <- function(data, question, model, runner, ask, max_tokens, sam
   }
   if (!is.data.frame(target)) stop("Independent calculation unavailable.")
   target
+}
+
+review_consensus <- function(fresh, choices, tolerance) {
+  matched <- vapply(choices, function(x) is.null(review_mismatch(fresh, x, tolerance)), TRUE)
+  if (sum(matched) != 1L) stop("Independent calculations disagree.")
+  choices[[which(matched)]]
 }
 
 # Feedback contains only host-defined categories and row counts.

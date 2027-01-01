@@ -513,7 +513,8 @@ review_caveat_span <- function(id, spans, codes) {
   grepl(cue, s, perl = TRUE)
 }
 
-review_answer <- function(text, facts, question, model, ask, max_tokens, revision) {
+review_answer <- function(text, facts, question, model, ask, max_tokens, revision, records = NULL,
+                          source = NULL, runner = NULL) {
   links <- new.env(parent = emptyenv())
   judge <- function(spans) {
     markers <- review_markers(text, spans)
@@ -585,10 +586,19 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
       schema,
       "Use only supported, value, subject, direction, units, scope, cause, missing,",
       "unsupported or uncertain. Coverage is supported or missing.",
+      if (!is.null(records)) review_search_prompt(records, !is.null(runner)),
+      if (!is.null(records)) review_interpretation(question),
+      if (!is.null(records) && !is.null(runner)) paste("NeedsRecord:",
+        review_json(as.list(names(spans)[vapply(spans, review_observed_claim, TRUE)]))),
       coverage_rule, paste("Task", question), paste("Evidence", review_json(facts)),
       paste("Candidate", review_json(as.list(spans))), sep = "\n")
     links$note <- sprintf(paste("Return one complete JSON object. Include every span and coverage.",
                           "Cite only row indices from 1 to %d."), facts$qualified)
+    if (!is.null(records) && !is.null(runner)) links$note <- paste(links$note,
+      "Use findings (one short string per ID) and search keyed by every span.",
+      "Rules need quote copied EXACTLY from the task.",
+      "For a record provide row and test using d, never a constant. Otherwise reject as unknown.",
+      "Cite supporting result rows even for rules.")
     decode <- function(x) {
       if (required) {
         links$caveat <- NULL
@@ -598,6 +608,18 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
       if (!is.null(facts$verified_replays)) {
         links$replay <- review_span_id(x[["replay"]], spans)
         x[["replay"]] <- NULL
+      }
+      if (!is.null(records)) {
+        if (!is.null(runner)) {
+          findings <- x[["findings"]]
+          if (!is.list(findings) || anyDuplicated(names(findings)) ||
+              !setequal(names(findings), names(spans)) ||
+              !all(vapply(findings, review_string, TRUE))) stop("Missing findings.")
+          x[["findings"]] <- NULL
+        }
+        links$search <- review_search(x[["search"]], names(spans), length(records$records),
+                                      !is.null(runner), question)
+        x[["search"]] <- NULL
       }
       if (!setequal(names(x), c(names(spans), "coverage")) ||
           !review_string(x[["coverage"]]) ||
@@ -616,6 +638,12 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
         ids <- unique(as.integer(unlist(entries)))
         links[[key]] <- paste(ids, collapse = ",")
         if (status != "supported") return(status)
+        if (!is.null(records)) {
+          test <- links$search[[key]]
+          if (test[[3L]] > 0 || test[[1L]] == "unknown") return("unsupported")
+        }
+        if (!is.null(records) && !is.null(runner) && links$search[[key]][[1L]] != "record" &&
+            review_observed_claim(spans[[key]])) return("scope")
         if (!length(ids)) return(if (isTRUE(links$retried)) "uncertain" else "unlinked")
         if (key %in% markers) return("supported")
         if (review_unfinished(spans[[key]], question)) return("missing")
@@ -645,6 +673,17 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
         if (!review_gap_units(spans[[key]], facts, ids)) return("units")
         "supported"
       }, "")
+      if (!is.null(records) && !is.null(runner)) {
+        tested <- tryCatch(review_challenges(links$search, source, runner),
+                           error = function(e) NULL)
+        if (is.null(tested)) {
+          checked <- vapply(links$search, function(a) nzchar(a[[4L]]), TRUE)
+          codes[checked & codes == "supported"] <- "uncertain"
+        } else {
+          links$search <- tested
+          codes[vapply(tested, function(a) a[[3L]] > 0, TRUE)] <- "unsupported"
+        }
+      }
       if (!is.null(facts$comparison) && length(alternate) != 1L) x[["coverage"]] <- "missing"
       if (!is.null(facts$verified_replays)) {
         key <- links$replay
@@ -681,6 +720,18 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
   if (review_requests_caveat(question)) audit$caveat <- audit$id %in% links$caveat
   if (!is.null(facts$verified_replays)) audit$replay <- audit$id %in% links$replay
   if (!is.null(facts$comparison)) audit$alternative <- audit$id %in% links$alternate
+  if (!is.null(records)) {
+    part <- function(i, empty) vapply(audit$id, function(id) {
+      if (id %in% names(links$search)) links$search[[id]][[i]] else empty
+    }, empty)
+    audit$basis <- part(1L, "")
+    audit$source_row <- part(2L, 0)
+    audit$counter_row <- part(3L, 0)
+    if (!is.null(runner)) {
+      audit$test_id <- vapply(part(4L, ""), function(x) if (nzchar(x)) review_hash(x) else "", "")
+    }
+    audit$record_set <- review_hash(records)
+  }
   audit$revision <- revision
   attr(verdict, "claim_audit") <- audit
   verdict

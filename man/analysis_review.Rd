@@ -22,7 +22,8 @@ analysis_review(
   probe = FALSE,
   literal_title = TRUE,
   comparison = NULL,
-  invariants = list()
+  invariants = list(),
+  inspect_source = FALSE
 )
 }
 \arguments{
@@ -88,6 +89,18 @@ that return changed data frames with the same columns. Requires
 Each transformation must preserve every reported count and value.
 All programs must demonstrate this on separate copies. Never
 supply model-generated functions or accept them from a worker.}
+
+\item{inspect_source}{Explicitly send all original records, per-key
+counts, nonmissing cardinalities, intermediate observations and
+subset results to the prose judge for per-span counterexample checks.
+Defaults to FALSE. Only opt in for data suitable for disclosure.
+Source review rejects unsupported column types, more than 500 rows,
+20 columns or 24000 encoded bytes. Supply a runner that executes
+untrusted R in a fresh offline sandbox. A generated challenge can
+reject a claim but cannot grant approval. On a three-way reference
+split this mode allows one additional independent tie-break within
+the existing shared request cap. Two references must agree across
+all probes. The worker never breaks a tie.}
 }
 \value{
 An aisdk delivery review. Keep it live for read-only confirmation.

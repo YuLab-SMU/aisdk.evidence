@@ -325,6 +325,7 @@ review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
   if (mismatch || code != "ok" || tolower(trimws(reading[["extra"]])) != "none") {
     return(paste("Correct the title and value axis only. Preserve the checked scale, bars and layout.",
                  "Use a short title naming the measured quantity in task words.",
+                 "Name the derived outcome itself in the title, not just the source variable.",
                  "Label the value axis with the FINAL per-group operation and units.",
                  "Keep the order of operations clear. Specify transformations and reference levels.", label))
   }

@@ -55,6 +55,17 @@
 #'   Each transformation must preserve every reported count and value.
 #'   All programs must demonstrate this on separate copies. Never
 #'   supply model-generated functions or accept them from a worker.
+#' @param inspect_source Explicitly send all original records, per-key
+#'   counts, nonmissing cardinalities, intermediate observations and
+#'   subset results to the prose judge for per-span counterexample checks.
+#'   Defaults to FALSE. Only opt in for data suitable for disclosure.
+#'   Source review rejects unsupported column types, more than 500 rows,
+#'   20 columns or 24000 encoded bytes. Supply a runner that executes
+#'   untrusted R in a fresh offline sandbox. A generated challenge can
+#'   reject a claim but cannot grant approval. On a three-way reference
+#'   split this mode allows one additional independent tie-break within
+#'   the existing shared request cap. Two references must agree across
+#'   all probes. The worker never breaks a tie.
 #' @param literal_title For English titles, require words of four or more
 #'   letters to come from the question, unit, key field or neutral connecting
 #'   words. A conservative guard against invented subjects. Set FALSE for
@@ -89,12 +100,13 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
                             vision = model, judge = model, caption = judge,
                             max_tokens = c(3000L, 1400L, 1800L), referee = model,
                             probe = FALSE, literal_title = TRUE,
-                            comparison = NULL, invariants = list()) {
+                            comparison = NULL, invariants = list(), inspect_source = FALSE) {
   if (!all(c("delivery_review", "verify_prose") %in% getNamespaceExports("aisdk")) ||
       !"checkpoint_calls" %in% names(formals(getExportedValue("aisdk", "delivery_review")))) {
     stop("Update aisdk to a version with delivery_review() and verify_prose().")
   }
   if (!is.logical(probe) || length(probe) != 1L || is.na(probe) ||
+      !is.logical(inspect_source) || length(inspect_source) != 1L || is.na(inspect_source) ||
       !is.logical(literal_title) || length(literal_title) != 1L || is.na(literal_title) ||
       !is.function(artifacts) || !is.function(runner) || !review_string(question) ||
       !review_string(unit) || !is.character(columns) || length(columns) != 3L ||
@@ -118,6 +130,7 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
       (!is.null(group) && (!review_string(group) || !group %in% names(raw)))) {
     stop("Supply a nonempty source with a known group column or set group = NULL.")
   }
+  if (inspect_source) review_records(raw, data.frame(group = character()), group)
   original <- review_hash(raw)
   controls <- review_controls(raw, invariants, probe)
   if (!identical(review_hash(source_data()), original)) stop("Source changed.")
@@ -182,7 +195,8 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
     if (is.null(cache$target)) {
       if (is.null(ask)) return(NULL)
       resolve <- function(reader, instruction) {
-        review_reference(raw, paste(question, instruction), reader, runner, ask, max_tokens[1L], samples)
+        review_reference(raw, paste(question, instruction), reader, runner, ask, max_tokens[1L], samples,
+                         capture = inspect_source)
       }
       target <- resolve(model, "")
       cache$calculations <- 1L
@@ -197,7 +211,15 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
           if (is.null(review_mismatch(third, second, tolerance))) {
             target <- second
           } else if (!is.null(review_mismatch(third, target, tolerance))) {
-            stop("Independent calculations disagree.")
+            if (!inspect_source) stop("Independent calculations disagree.")
+            # A fresh context sees the schema, never any candidate values.
+            # Require a unique match, including the independently replayed subsets.
+            audit <- resolve(referee, paste(
+              "Three implementations disagree. Derive the exact bounds and eligible set first.",
+              "Use a different decomposition. Do not stop scanning at the first invalid observation.",
+              "Preserve input units and check the scale of the final statistic."))
+            cache$calculations <- 4L
+            target <- review_consensus(audit, list(target, second, third), tolerance)
           }
         }
       }
@@ -207,11 +229,12 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
       if (!review_invariant(target, checks, tolerance)) stop("Reference violates an invariant.")
       cache$facts <- review_facts(target, observed, unit)
       if (length(checks)) cache$facts$verified_replays <- checks
+      if (inspect_source) cache$records <- review_records(raw, target, group)
       cache$target <- target
     }
     difference <- review_mismatch(actual, cache$target, tolerance)
     if (!is.null(difference)) return(list(feedback = difference))
-    fingerprint <- function() review_hash(list(original, question, control_id, cache$facts,
+    fingerprint <- function() review_hash(list(original, question, control_id, cache$facts, cache$records,
       item[["revision"]], script_id, item[["table"]], item[["plot"]]))
     revision <- fingerprint()
     if (!identical(revision, cache$revision)) {
@@ -236,12 +259,31 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
               "If asked for a limitation, label it explicitly. State in one sentence how a specific",
               "rule limits the scope and what the result cannot tell us. Distinguish exclusion",
               "from display versus exclusion from a calculation. Avoid causal claims.",
+              if (inspect_source) paste(
+                review_interpretation(question),
+                "Answer each requested interpretation directly. Separate it from the limitation.",
+                "For the limitation use the exact scope in the task and a consequence outside that scope.",
+                "State what the rule does and what it cannot establish. Use short words from the task.",
+                "Do not turn a cutoff into a claim about the entire group or a different outcome.",
+                "Avoid explanations about why the input has its observed values.",
+                "Name a specific unobserved quantity outside the scope, avoiding absolute statements.",
+                "Give conditional rules as conditions, not events. Do not assert actual omissions,",
+                "necessity, impossibility or a change of denominator unless verified at that level.",
+                "Keep the input record, intermediate unit and final statistic distinct.",
+                "Limit factual numbers to the requested output. Omit unrequested comparisons."
+              ) else "",
               if (!is.null(comparison)) paste("Put the second result in one sentence beginning with the prefix Alternative:",
                 "State its method, winning group and value from comparison.facts, and whether the leader changes.",
                 "Report only the alternative leaders here. No other groups or headings.") else "",
               if (length(checks)) paste("The host reran your script on the verified_replays.",
                 "Describe what was changed and state the unchanged result. Claim no other actions.") else "",
-              display_facts(cache$facts), "Revision", revision, sep = "\n")
+              display_facts(cache$facts), "Revision", revision,
+              if (length(checks)) paste(
+                "MANDATORY final sentence. Report the host's actual check(s):",
+                paste(names(invariants), collapse = ", "),
+                "and explicitly say the result stayed unchanged. This is separate from the limitation",
+                "and the alternative. Count it in the length limit."
+              ) else "", sep = "\n")
       } else list(feedback = issue)
       cache$revision <- revision
     }
@@ -250,7 +292,8 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
   verify <- function(text, ask) {
     cache$approved <- NULL
     if (!review_string(checkpoint(NULL))) stop("Evidence unavailable.")
-    result <- review_answer(text, cache$facts, question, judge, ask, max_tokens[3L], cache$revision)
+    result <- review_answer(text, cache$facts, question, judge, ask, max_tokens[3L], cache$revision,
+                            cache$records, if (inspect_source) raw, if (inspect_source) runner)
     attr(result, "claim_audit")$calculations <- cache$calculations
     attr(result, "claim_audit")$sample_checked <- probe
     if (length(checks)) attr(result, "claim_audit")$replay_count <- length(checks)
@@ -268,17 +311,19 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
   numeric_key <- !is.null(group) && is.numeric(raw[[group]])
   guidance <- paste(
     if (known) paste("Input headers (data only):", schema) else "Inspect the input header briefly.",
-    "Write AND run the full script in ONE call. Host checks files before prose.",
-    "Split within group. Emit key and result together for each eligible subset.",
-    "Use data.frame for mixed types. Drop NULLs. Check ties and numeric column types.",
+    "Write AND run the script in ONE call. Files first.",
+    "Emit eligible key and result together.",
+    "Use data.frame for mixed types. Drop NULLs. Check ties.",
     "Data frame z:", paste(columns, collapse = ","),
     if (numeric_key) "Preserve the numeric key type. z[[1]] <- as.numeric(as.character(z[[1]]));",
     "z <- z[order(z[[1]]),]; write.csv(z,file,row.names=FALSE); print(z). Keep full precision.",
     "png(file,width=1050,height=650,pointsize=17); par(mar=c(5,6,4,2));",
     'barplot(z[[3]],names.arg=z[[1]],col="steelblue",border=NA,las=1,main=title,ylab=axis); dev.off().',
     "Value axis: FINAL statistic with units, one short line.",
-    if (probe) "Omit counts from titles and axes, even spelled out. Subsets can change them.",
-    if (literal_title) "Title: COPY a short phrase naming the subject verbatim from the task. No new words or acronyms.")
+    "Separate labels from ticks.",
+    "No fixed data or assertions of observed numbers in scripts.",
+    if (probe) "Omit counts from titles and axes, even spelled out.",
+    if (literal_title) "Title: COPY a short subject phrase from the task. No new words.")
   pending <- function() {
     2L + as.integer(is.null(cache$target)) +
       2L * as.integer(!is.null(comparison) && is.null(cache$facts$comparison))
