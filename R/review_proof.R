@@ -103,14 +103,28 @@ review_links <- function(search, links, spans, data, records, facts, codes, runn
       links$counts[id] <- length(positions)
       links$partitions[id] <- review_hash(list(keys, parts, data[positions, , drop = FALSE]))
       if (query[[1L]] == "record" && query[[3L]] == 0 && codes[id] == "supported") {
-        check <- tryCatch(review_challenge_proof(query[[4L]], data, field, keys,
-                                                query[[2L]], runner, match(id, names(search))), error = function(e) NULL)
+        check <- tryCatch({
+          index <- match(id, names(search))
+          observation <- links$plan[[id]]
+          if (!is.null(observation)) {
+            if (length(keys) != 1L || keys != observation$key) stop("Wrong observation key.")
+            review_query_proof(observation, query[[4L]], data, field, runner, index)
+          } else {
+            review_challenge_proof(query[[4L]], data, field, keys, query[[2L]], runner, index)
+          }
+        }, error = function(e) NULL)
         if (is.null(check)) {
           codes[id] <- "uncertain"
         } else {
           links$controls[id] <- check$controls
           query[[3L]] <- check$row
-          if (check$row > 0) codes[id] <- "unsupported"
+          if (!is.null(check$witness)) {
+            links$witness[id] <- check$witness
+            # A partition anchor is not a positive witness.
+            query[[2L]] <- check$witness
+            links$original[[id]]$observed_match <- check$witness > 0L
+          }
+          if (check$row > 0 || identical(check$ok, FALSE)) codes[id] <- "unsupported"
         }
       }
     }

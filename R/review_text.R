@@ -519,7 +519,7 @@ review_caveat_span <- function(id, spans, codes) {
 }
 
 review_answer <- function(text, facts, question, model, ask, max_tokens, revision, records = NULL,
-                          source = NULL, runner = NULL, critic = NULL) {
+                          source = NULL, runner = NULL, critic = NULL, record_queries = FALSE) {
   links <- new.env(parent = emptyenv())
   judge <- function(spans) {
     links$controls <- links$counts <- stats::setNames(integer(length(spans)), names(spans))
@@ -539,6 +539,7 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
       "Cite its span ID only, never quote the sentence. An explicit restriction on",
       "what the results describe is a consequence. A threshold by itself is not.",
       'If absent set both "caveat" and "coverage" to "missing".') else ""
+    if (record_queries) rules <- review_rule_index(question)
     prompt <- paste(
       "Audit every assertion in each numbered prose span. It may contain several claims.",
       "Only the supplied independent rows and facts can support results. Verify group,",
@@ -595,20 +596,31 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
       schema,
       "Use only supported, value, subject, direction, units, scope, cause, missing,",
       "unsupported or uncertain. Coverage is supported or missing.",
-      if (!is.null(records)) review_search_prompt(records, !is.null(runner)),
+      if (record_queries) review_query_prompt(records, rules) else if (!is.null(records))
+        review_search_prompt(records, !is.null(runner)),
       if (!is.null(records)) review_interpretation(question),
       if (!is.null(records) && !is.null(runner)) paste("NeedsRecord:",
         review_json(as.list(names(spans)[vapply(spans, review_observed_claim, TRUE)]))),
       if (!is.null(records)) paste("Host formatted rows", review_json(review_display_rows(facts$rows, question))),
       coverage_rule, paste("Task", question), paste("Evidence", review_json(facts)),
-      paste("Candidate", review_json(as.list(spans))), sep = "\n")
+      paste0(if (record_queries) paste(
+        "Use this exact JSON layout adapted to the spans, even if there is a single record claim:",
+        '{"s1":["supported",1],"s2":["supported"],"s3":["supported"],',
+        '"findings":{"s1":"row 1 matches","s2":"no missing in key 7","s3":"restriction follows"},',
+        '"search":{"s1":{"basis":"table"},"s2":{"basis":"record","key":7,"field":"x",',
+        '"op":"missing","expect":"none"},"s3":{"basis":"rule","cite":"r1"}},',
+        '"caveat":"s3","coverage":"supported"}. Omit caveat unless requested.',
+        "Every ID needs a finding and search. No raw positions. Never copy the example keys.\n") else "",
+        paste("Candidate", review_json(as.list(spans)))), sep = "\n")
     links$note <- sprintf(paste("Return one complete JSON object. Include every span and coverage.",
                           "Cite only row indices from 1 to %d."), facts$qualified)
     if (!is.null(records) && !is.null(runner)) links$note <- paste(links$note,
       "Use findings (one short string per ID) and search keyed by every span.",
-      "Rules need quote copied EXACTLY from the task.",
-      "For a record provide row and test using d, never a constant. Otherwise reject as unknown.",
-      "Cite supporting result rows even for rules.")
+      if (record_queries) "Rules use cite with an indexed rule ID." else "Rules need quote copied EXACTLY from the task.",
+      if (record_queries) "Use only key, field, op and expect for record. No row or test." else
+        "For a record provide row and test using d, never a constant. Otherwise reject as unknown.",
+      if (record_queries) "Table claims require result rows. Record and rule claims use the status alone." else
+        "Cite supporting result rows even for rules.")
     decode <- function(x) {
       if (required) {
         links$caveat <- NULL
@@ -628,6 +640,17 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
           x[["findings"]] <- NULL
         }
         links$original <- x[["search"]]
+        if (record_queries) {
+          resolved <- review_query_plan(x, spans, facts, source, attr(records, "field", exact = TRUE), rules)
+          links$plan <- resolved$plan
+          for (sid in names(spans)) {
+            if (identical(links$original[[sid]]$basis, "rule")) {
+              links$original[[sid]]$quote <- resolved$response$search[[sid]]$quote
+            }
+          }
+          links$witness <- stats::setNames(integer(length(spans)), names(spans))
+          x <- resolved$response
+        }
         links$search <- review_search(x[["search"]], names(spans), length(records$records),
                                       !is.null(runner), question)
         x[["search"]] <- NULL
@@ -741,6 +764,12 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
       audit$partition <- unname(c(links$partitions, coverage = "")[audit$id])
       audit$planted <- unname(c(links$controls, coverage = 0L)[audit$id])
       audit$second_read <- audit$id %in% names(links$independent)
+      if (record_queries) {
+        audit$observation <- vapply(audit$id, function(id) {
+          if (id %in% names(links$plan)) review_json(links$plan[[id]]) else ""
+        }, "")
+        audit$witness_row <- unname(c(links$witness, coverage = 0L)[audit$id])
+      }
       audit$test_id <- vapply(part(4L, ""), function(x) if (nzchar(x)) review_hash(x) else "", "")
     }
     audit$record_set <- review_hash(records)

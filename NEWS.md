@@ -1,5 +1,11 @@
 # aisdk.evidence (development version)
 
+* With source inspection enabled, the experimental option
+  `analysis_review(record_queries = TRUE, ...)` asks the judge for a single
+  group key, field, predicate and quantifier. The host binds source positions
+  and verifies opposite outcomes in isolation. Rule references resolve to
+  exact task sentences. This mode is off by default.
+
 * `analysis_review()` budgets for independent calculation, plot review,
   drafting and one verified correction. It supplies a bounded schema and
   checks explicit sample counts, simple rank statements, unsupported

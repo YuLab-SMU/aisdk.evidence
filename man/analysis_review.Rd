@@ -23,7 +23,8 @@ analysis_review(
   literal_title = TRUE,
   comparison = NULL,
   invariants = list(),
-  inspect_source = FALSE
+  inspect_source = FALSE,
+  record_queries = FALSE
 )
 }
 \arguments{
@@ -110,6 +111,16 @@ cited keys are supported for direct record assertions. Other tests
 cannot justify release. A second reader (referee) receives the task,
 draft, evidence summaries and proposed challenges for a semantic veto.
 Reserve two calls for verification within the original limit.}
+
+\item{record_queries}{Experimental typed observation protocol. Requires
+\code{inspect_source = TRUE} and a group column. For a single explicit
+nonnegative integer group key below a billion, ask for a column,
+predicate and quantifier. The host resolves positions, checks raw
+records and changes the tested column to require an opposite outcome
+in the sandbox. Supports missingness, duplicates and comparisons
+with zero. The audit stores the observation and witness separately.
+Broad, ambiguous or unsupported assertions can still be refused.
+The second reader retains its veto. Disabled by default.}
 }
 \value{
 An aisdk delivery review. Keep it live for read-only confirmation.

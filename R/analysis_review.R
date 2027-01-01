@@ -75,6 +75,15 @@
 #'   cannot justify release. A second reader (referee) receives the task,
 #'   draft, evidence summaries and proposed challenges for a semantic veto.
 #'   Reserve two calls for verification within the original limit.
+#' @param record_queries Experimental typed observation protocol. Requires
+#'   \code{inspect_source = TRUE} and a group column. For a single explicit
+#'   nonnegative integer group key below a billion, ask for a column,
+#'   predicate and quantifier. The host resolves positions, checks raw
+#'   records and changes the tested column to require an opposite outcome
+#'   in the sandbox. Supports missingness, duplicates and comparisons
+#'   with zero. The audit stores the observation and witness separately.
+#'   Broad, ambiguous or unsupported assertions can still be refused.
+#'   The second reader retains its veto. Disabled by default.
 #' @param literal_title For English titles, require words of four or more
 #'   letters to come from the question, unit, key field or neutral connecting
 #'   words. A conservative guard against invented subjects. Set FALSE for
@@ -109,13 +118,16 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
                             vision = model, judge = model, caption = judge,
                             max_tokens = c(3000L, 1400L, 1800L), referee = model,
                             probe = FALSE, literal_title = TRUE,
-                            comparison = NULL, invariants = list(), inspect_source = FALSE) {
+                            comparison = NULL, invariants = list(), inspect_source = FALSE,
+                            record_queries = FALSE) {
   if (!all(c("delivery_review", "verify_prose") %in% getNamespaceExports("aisdk")) ||
       !"checkpoint_calls" %in% names(formals(getExportedValue("aisdk", "delivery_review")))) {
     stop("Update aisdk to a version with delivery_review() and verify_prose().")
   }
   if (!is.logical(probe) || length(probe) != 1L || is.na(probe) ||
       !is.logical(inspect_source) || length(inspect_source) != 1L || is.na(inspect_source) ||
+      !is.logical(record_queries) || length(record_queries) != 1L || is.na(record_queries) ||
+      (record_queries && (!inspect_source || is.null(group))) ||
       !is.logical(literal_title) || length(literal_title) != 1L || is.na(literal_title) ||
       !is.function(artifacts) || !is.function(runner) || !review_string(question) ||
       !review_string(unit) || !is.character(columns) || length(columns) != 3L ||
@@ -343,7 +355,7 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
     if (!review_string(checkpoint(NULL))) stop("Evidence unavailable.")
     result <- review_answer(text, cache$facts, question, judge, ask, max_tokens[3L], cache$revision,
                             cache$records, if (inspect_source) raw, if (inspect_source) runner,
-                            if (inspect_source) referee)
+                            if (inspect_source) referee, record_queries)
     attr(result, "claim_audit")$calculations <- cache$calculations
     attr(result, "claim_audit")$sample_checked <- probe
     if (inspect_source) {
