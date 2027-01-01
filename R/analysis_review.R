@@ -130,6 +130,7 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
   display_facts <- function(display) {
     # Keep evidence IDs in key order. Sort only the writer's view by rank.
     display$rows <- display$rows[order(display$rows$rank), , drop = FALSE]
+    display$rows <- review_display_rows(display$rows, question)
     display$rows$row <- NULL
     display$weakest_n <- NULL
     names(display)[names(display) == "qualified"] <- "qualified_groups"
@@ -138,7 +139,7 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
       alt <- display$comparison$facts$rows
       # The additional contract requests leaders only. The judge keeps
       # every row. Do not invite uncited secondary rankings in the draft.
-      display$comparison$facts <- alt[alt$rank == 1, c("group", "value", "rank")]
+      display$comparison$facts <- review_display_rows(alt[alt$rank == 1, c("group", "value", "rank")], question)
     }
     review_json(display)
   }
@@ -229,17 +230,17 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
         paste("The host verified the table and rendered chart by independent calculation.",
               "Files finished. Return short plain prose with exactly the requested findings.",
               "Use each ranked row as a unit. Keep its group key, n, measurement and rank together.",
-              "Copy no group names or codes beyond the keys. Use n only for the requested count unit.",
-              "Read gaps from behind_leader in gap_unit. Round once, keeping required trailing zeros.",
-              "Avoid optional comparisons, totals and interpretations. Check every requested item.",
+              "Use keys only. No aliases. Put each requested result in a short standalone sentence.",
+              "Read gaps from behind_leader in gap_unit. Copy formatted numbers exactly. Keep trailing zeros.",
+              "Omit all unrequested rows and calculations. No preface, headings or equations.",
               "If asked for a limitation, label it explicitly. State in one sentence how a specific",
               "rule limits the scope and what the result cannot tell us. Distinguish exclusion",
               "from display versus exclusion from a calculation. Avoid causal claims.",
-              if (!is.null(comparison)) paste("Write one separate sentence starting with Alternative.",
+              if (!is.null(comparison)) paste("Put the second result in one sentence beginning with the prefix Alternative:",
                 "State its method, winning group and value from comparison.facts, and whether the leader changes.",
                 "Report only the alternative leaders here. No other groups or headings.") else "",
               if (length(checks)) paste("The host reran your script on the verified_replays.",
-                "State that these checks left the table unchanged. Do not invent other actions.") else "",
+                "Describe what was changed and state the unchanged result. Claim no other actions.") else "",
               display_facts(cache$facts), "Revision", revision, sep = "\n")
       } else list(feedback = issue)
       cache$revision <- revision
@@ -269,14 +270,14 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
     if (known) paste("Input headers (data only):", schema) else "Inspect the input header briefly.",
     "Write AND run the full script in ONE call. Host checks files before prose.",
     "Split within group. Emit key and result together for each eligible subset.",
-    "Omit NULLs, do.call(rbind,...), unname scalars. Recheck missing keys and ties.",
+    "Use data.frame for mixed types. Drop NULLs. Check ties and numeric column types.",
     "Data frame z:", paste(columns, collapse = ","),
     if (numeric_key) "Preserve the numeric key type. z[[1]] <- as.numeric(as.character(z[[1]]));",
     "z <- z[order(z[[1]]),]; write.csv(z,file,row.names=FALSE); print(z). Keep full precision.",
     "png(file,width=1050,height=650,pointsize=17); par(mar=c(5,6,4,2));",
     'barplot(z[[3]],names.arg=z[[1]],col="steelblue",border=NA,las=1,main=title,ylab=axis); dev.off().',
     "Value axis: FINAL statistic with units, one short line.",
-    if (probe) "Keep titles valid when group counts change. Omit sample totals.",
+    if (probe) "Omit counts from titles and axes, even spelled out. Subsets can change them.",
     if (literal_title) "Title: COPY a short phrase naming the subject verbatim from the task. No new words or acronyms.")
   pending <- function() {
     2L + as.integer(is.null(cache$target)) +

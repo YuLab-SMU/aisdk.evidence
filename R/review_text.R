@@ -367,7 +367,10 @@ review_roles <- function(span, rows, question = "", total = nrow(rows)) {
   for (hit in take(alias)) {
     name <- sub("^.*\\((.*)\\)$", "\\1", hit)
     if (!tolower(name) %in% c("highest", "lowest", "leader", "runner-up", "first", "second") &&
-        !grepl(tolower(hit), tolower(question), fixed = TRUE)) return("subject")
+        !grepl(tolower(hit), tolower(question), fixed = TRUE)) {
+      id <- sub("^.*?([0-9]+).*", "\\1", hit, perl = TRUE)
+      if (!id %in% as.character(rows$group) || !review_legend(question, id, name)) return("subject")
+    }
   }
   linked <- paste0("\\bgroup\\s+([0-9]+)(?:\\s+(?:with|has))?[,:(\\s]*", count)
   for (hit in take(linked)) {
@@ -525,7 +528,7 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
     coverage_rule <- if (required) paste(
       'Add a top-level "caveat" field. Give the span ID (such as "s4") that explains',
       "a specific constraint on interpretation or scope. A result or heading alone fails.",
-      "Cite the exact sentence explaining the consequence. An explicit restriction on",
+      "Cite its span ID only, never quote the sentence. An explicit restriction on",
       "what the results describe is a consequence. A threshold by itself is not.",
       'If absent set both "caveat" and "coverage" to "missing".') else ""
     prompt <- paste(
@@ -589,11 +592,11 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
     decode <- function(x) {
       if (required) {
         links$caveat <- NULL
-        caveat <- x[["caveat"]]
+        caveat <- review_span_id(x[["caveat"]], spans)
         x[["caveat"]] <- NULL
       }
       if (!is.null(facts$verified_replays)) {
-        links$replay <- x[["replay"]]
+        links$replay <- review_span_id(x[["replay"]], spans)
         x[["replay"]] <- NULL
       }
       if (!setequal(names(x), c(names(spans), "coverage")) ||
@@ -613,7 +616,7 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
         ids <- unique(as.integer(unlist(entries)))
         links[[key]] <- paste(ids, collapse = ",")
         if (status != "supported") return(status)
-        if (!length(ids)) return("uncertain")
+        if (!length(ids)) return(if (isTRUE(links$retried)) "uncertain" else "unlinked")
         if (key %in% markers) return("supported")
         if (review_unfinished(spans[[key]], question)) return("missing")
         if (key %in% alternate) {
@@ -654,7 +657,8 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
       codes <- c(codes, coverage = x[["coverage"]])
       incomplete <- codes == "unlinked"
       if (any(incomplete) && all(codes %in% c("supported", "unlinked"))) {
-        links$note <- paste(links$note, "The following spans had numbers missing from their cited rows:",
+        links$retried <- TRUE
+        links$note <- paste(links$note, "The following spans lack complete row citations:",
                        paste(names(codes)[incomplete], collapse = ", "),
                        "Check their meaning and cite all operands or reject the assertion.")
         stop("Incomplete supporting rows.")

@@ -150,6 +150,15 @@ review_tag_conflict <- function(code, tag) {
   rhs <- sub("^.*\\bvalue\\s*(?:=|<-)\\s*", "", last, perl = TRUE)
   direct <- "^(?:base::|stats::)?(mean|median|sum|quantile|IQR|sd)\\([^()]+\\)\\)*,?$"
   hit <- regmatches(rhs, regexec(direct, rhs, perl = TRUE))[[1L]]
+  # A visible log-average followed by exponentiation is a geometric
+  # mean. Ask for a fresh reference instead of dismissing the caption.
+  if (tag == "other" && grepl(
+    "^exp\\((?:weighted[.]mean|mean)\\(log\\([^()]+\\)(?:,[^()]*)?\\)\\)\\)*,?$",
+    rhs, perl = TRUE)) return(TRUE)
+  if (tag == "other" && grepl(paste0(
+    "^exp\\(sum\\(([[:alnum:]_.$]+)\\s*\\*\\s*log\\([^()]+\\)\\s*\\)",
+    "\\s*/\\s*sum\\(\\1\\)\\)\\)*,?$"
+  ), rhs, perl = TRUE)) return(TRUE)
   length(hit) > 0L && tolower(hit[2L]) != tolower(tag)
 }
 
@@ -188,12 +197,13 @@ review_reference <- function(data, question, model, runner, ask, max_tokens, sam
   target <- calculate(paste(prompt,
     "After write.csv you may append one R comment naming the final per-group statistic:",
     "# operation: NAME (use one of", paste(review_operations, collapse = ", "), ").",
-    "Name the OUTERMOST operation producing value, never an intermediate calculation.",
+    "Name the final statistic. Use mean for weighted, geometric and harmonic means.",
+    "Use other for a ratio of sums. Ignore intermediate operations.",
     "Return the entire R program, starting with read.csv."))
   if (identical(target, FALSE)) {
     target <- calculate(paste(prompt, "The operation comment contradicts the output calculation.",
       "Return a new complete program ending with # operation: NAME on its own line.",
-      "Match the final value calculation. Choose from", paste(review_operations, collapse = ", ")),
+      "Include geometric means under mean. Match the final statistic. Choose from", paste(review_operations, collapse = ", ")),
       require_tag = TRUE)
   } else if (is.null(target)) {
     target <- calculate(paste(prompt, "The previous program failed to produce a valid table.",
