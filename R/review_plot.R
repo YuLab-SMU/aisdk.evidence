@@ -37,7 +37,13 @@ review_pixels <- function(bytes, values, layout = NULL, keys = NULL) {
   counts <- tabulate(match(colours, unique_colours))
   for (id in utils::head(order(counts, decreasing = TRUE), 6L)) {
     pixels <- rgb == unique_colours[id]
-    active <- colSums(pixels) >= max(5, h * 0.01)
+    minimum <- max(5, h * 0.01)
+    # Use a second, stricter measurement for very short bars. Require a
+    # real filled strip at the shared baseline, consistent widths, the
+    # predicted height within one raster row AND precise printed levels.
+    # A guessed value or a missing column can never stand in for pixels.
+    fine <- min(values) / max(values) * h < 2 * minimum && !is.null(layout)
+    active <- colSums(pixels) >= (if (fine) 1 else minimum)
     edges <- diff(c(FALSE, active, FALSE))
     a <- which(edges > 0)
     b <- which(edges < 0) - 1L
@@ -64,6 +70,13 @@ review_pixels <- function(bytes, values, layout = NULL, keys = NULL) {
       }
       next
     }
+    tiny <- scaled < minimum
+    if (fine && any(tiny)) {
+      widths <- (b - a + 1L)[spans]
+      if (diff(range(widths)) > 2 || diff(range(bounds[2, ])) > 1 ||
+          any(scaled[tiny] < 1) || any(abs(height[tiny] - scaled[tiny]) > 1)) next
+      layout$tiny <- which(tiny)
+    }
     # For a shared row of tick labels, isolated ink just a few pixels
     # tall is not legible at native size. Ignore ticks and thin axis
     # lines. Leave nonstandard layouts and missing text to the reader.
@@ -82,11 +95,25 @@ review_pixels <- function(bytes, values, layout = NULL, keys = NULL) {
     }
     return(NULL)
   }
+  if (min(values) / max(values) * h < 2 * max(5, h * 0.01)) {
+    return(paste("A short column may be below raster resolution. Use a taller white plot,",
+                 "solid equal-width bars without borders, all starting at zero.",
+                 "Keep linear heights. Print precise values above every bar with text(),",
+                 "using at least three significant digits. Leave room above the highest bar."))
+  }
   "Bar heights or baseline do not match recomputed values. Use separate solid bars on white, starting at zero, in ascending key order."
 }
 
-review_parse <- function(text) {
-  object <- jsonlite::parse_json(review_unfence(text), simplifyVector = FALSE)
+review_parse <- function(text, outer = FALSE) {
+  text <- review_unfence(text)
+  parse_one <- function(s) jsonlite::parse_json(s, simplifyVector = FALSE)
+  object <- tryCatch(parse_one(text), error = function(e) {
+    # A stopped source assessment may lack only its outer delimiter.
+    # Do not recover individual fields, fragments, arrays or prose. The
+    # complete schema and independent veto are still mandatory.
+    if (!outer || !startsWith(text, "{") || !endsWith(text, "}")) stop(e)
+    parse_one(paste0(text, "}"))
+  })
   if (!is.list(object) || !length(object) || is.null(names(object)) ||
       anyDuplicated(names(object))) stop("Expected one assessment object.")
   object
@@ -95,12 +122,13 @@ review_parse <- function(text) {
 # A provider can return two objects or prose around JSON. Never select a
 # convenient fragment. One fresh request may replace malformed syntax.
 review_object <- function(ask, model, content, max_tokens, decode = identity,
-                          reminder = "Respond with exactly one valid JSON object and no surrounding text.") {
+                          reminder = "Respond with exactly one valid JSON object and no surrounding text.",
+                          outer = FALSE) {
   messages <- list(list(role = "user", content = content))
   reply <- ask(model, messages, max_tokens)
-  tryCatch(decode(review_parse(reply)), error = function(e) {
+  tryCatch(decode(review_parse(reply, outer)), error = function(e) {
     note <- list(role = "user", content = reminder)
-    decode(review_parse(ask(model, c(messages, list(note)), max_tokens)))
+    decode(review_parse(ask(model, c(messages, list(note)), max_tokens), outer))
   })
 }
 
@@ -177,7 +205,8 @@ review_count_literals <- function(script, answer, counts) {
 
 review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
                           caption = model, field = "group", literal_title = TRUE,
-                          script = NULL, input_counts = numeric()) {
+                          script = NULL, input_counts = numeric(), cache = NULL,
+                          reclassify = NULL) {
   layout <- new.env(parent = emptyenv())
   mismatch <- review_pixels(bytes, target$value, layout, target$group)
   if (!is.null(mismatch)) return(mismatch)
@@ -214,7 +243,8 @@ review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
   image <- paste0("data:image/png;base64,", base64enc::base64encode(bytes))
   content <- list(list(type = "text", text = prompt),
                   list(type = "image_url", image_url = list(url = image)))
-  answer <- review_object(ask, model, content, max_tokens)
+  answer <- cache$transcription
+  if (is.null(answer)) answer <- review_object(ask, model, content, max_tokens)
   issue <- answer[["issue"]]
   messages <- c(
     title = "Use a descriptive title with no unsupported direction, outcome or cause.",
@@ -262,6 +292,13 @@ review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
       !review_annotations(answer[["counts"]], target$n, counts = TRUE)) {
     return("Check any printed values and sample sizes against the table, or omit optional annotations.")
   }
+  if (length(layout$tiny)) {
+    printed <- suppressWarnings(as.numeric(unlist(answer[["printed"]])))
+    if (length(printed) != nrow(target) ||
+        any(abs(printed - target$value) > .005 * target$value)) {
+      return("Short bars need legible values above every column. Use at least three significant digits.")
+    }
+  }
   # OCR and interpretation use separate contexts. A correct transcription
   # does not establish that the caption is supported by the statistic.
   fixed <- review_count_literals(script, answer, c(input_counts, nrow(target)))
@@ -281,6 +318,8 @@ review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
     "The value axis may name the final operation while the title names the subject.",
     "Reject contradictions between title and axis.",
     "Reject a caption naming only an intermediate statistic as the final measurement.",
+    "Identify the quantity in the numerator AND the unit being counted in the denominator.",
+    "A percentage over observations is not a percentage of their measured amounts.",
     "Check the dimensions before and after operations such as squaring, roots,",
     "division or normalization. Units alone cannot undo a mislabeled transformation.",
     "Reject any new outcome, proxy or interpretation introduced by the caption.",
@@ -302,6 +341,9 @@ review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
     }
     x
   }
+  # Cache only validated observations. The owner keys this cache by the
+  # full artifact, source and policy revision, never just a file name.
+  if (!is.null(cache)) cache$transcription <- answer
   reading <- review_object(ask, caption, check, max_tokens, decode_caption,
     "Assess only the caption. Return only JSON with operation, measure, extra and issue. Stop after the closing brace.")
   if (length(fixed) && reading[["scope"]] != "stable") {
@@ -322,6 +364,12 @@ review_visual <- function(bytes, target, question, unit, model, ask, max_tokens,
   # task first. The independent program has never seen the chart.
   mismatch <- code == "ok" && !stated %in% c("none", "other") &&
     (stated != requested || (!is.null(reference) && stated != reference))
+  if (mismatch && identical(stated, requested) && is.function(reclassify) &&
+      reference %in% c("other", "quantile")) {
+    # Ambiguous algorithm labels require a fresh blind implementation,
+    # including the probes. Two caption votes cannot override it.
+    mismatch <- !identical(reclassify(), stated)
+  }
   if (mismatch || code != "ok" || tolower(trimws(reading[["extra"]])) != "none") {
     return(paste("Correct the title and value axis only. Preserve the checked scale, bars and layout.",
                  "Use a short title naming the measured quantity in task words.",

@@ -100,7 +100,16 @@ untrusted R in a fresh offline sandbox. A generated challenge can
 reject a claim but cannot grant approval. On a three-way reference
 split this mode allows one additional independent tie-break within
 the existing shared request cap. Two references must agree across
-all probes. The worker never breaks a tie.}
+all probes. The worker never breaks a tie. With probe enabled,
+additionally remove one record from each of up to four groups
+with three or more records and compare both programs on each input.
+The audit distinguishes source rows linked by key, tested predicates,
+successful planted controls, and group probes shared by the report.
+Only scalar comparisons, missingness and duplicate tests within
+cited keys are supported for direct record assertions. Other tests
+cannot justify release. A second reader (referee) receives the task,
+draft, evidence summaries and proposed challenges for a semantic veto.
+Reserve two calls for verification within the original limit.}
 }
 \value{
 An aisdk delivery review. Keep it live for read-only confirmation.

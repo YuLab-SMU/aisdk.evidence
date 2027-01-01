@@ -194,9 +194,14 @@ review_rank_labels <- function(span, rows, question) {
     after <- number(right, paste0("^\\s*(?:\\((?:highest|lowest|runner-up)\\)\\s*)?",
                                   "(?:(?:is|was|[:,])\\s*)?", key))
     ids <- unique(c(before, after))
-    if (!length(ids) && endsWith(left, "(") && startsWith(right, ")")) {
+    if (!length(ids)) {
       all_keys <- regmatches(left, gregexpr(key, left, ignore.case = TRUE, perl = TRUE))[[1L]]
-      if (length(all_keys) == 1L) ids <- number(all_keys, key)
+      if (length(all_keys) == 1L && !grepl(key, right, ignore.case = TRUE, perl = TRUE)) {
+        ids <- number(all_keys, key)
+      } else if (!length(all_keys) && nrow(rows) == 1L) {
+        # A standalone leading key must exactly equal the cited row.
+        ids <- number(left, "^\\s*([0-9]+)\\s+(?:has|is|was|\\()")
+      }
     }
     if (length(ids) != 1L) next
     position <- number(substring(span, found[i]), rank)
@@ -514,9 +519,11 @@ review_caveat_span <- function(id, spans, codes) {
 }
 
 review_answer <- function(text, facts, question, model, ask, max_tokens, revision, records = NULL,
-                          source = NULL, runner = NULL) {
+                          source = NULL, runner = NULL, critic = NULL) {
   links <- new.env(parent = emptyenv())
   judge <- function(spans) {
+    links$controls <- links$counts <- stats::setNames(integer(length(spans)), names(spans))
+    links$partitions <- stats::setNames(rep("", length(spans)), names(spans))
     markers <- review_markers(text, spans)
     alternate <- if (!is.null(facts$comparison)) {
       names(spans)[grepl("^Alternative\\b", spans, ignore.case = TRUE, perl = TRUE)]
@@ -536,6 +543,8 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
       "Audit every assertion in each numbered prose span. It may contain several claims.",
       "Only the supplied independent rows and facts can support results. Verify group,",
       "value, gap, direction, sample size, units, scope and all caveats. Allow rounding.",
+      "Use the full-precision gap directly. Do not subtract displayed levels.",
+      "At an exact half unit of the last required place, BOTH nearest neighbors are valid.",
       "Check levels against unit and absolute differences against gap_unit.",
       "Reject inferred category names and mappings absent from the supplied evidence.",
       "Rebuild the set covered by each collective statement. Check every member against",
@@ -590,6 +599,7 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
       if (!is.null(records)) review_interpretation(question),
       if (!is.null(records) && !is.null(runner)) paste("NeedsRecord:",
         review_json(as.list(names(spans)[vapply(spans, review_observed_claim, TRUE)]))),
+      if (!is.null(records)) paste("Host formatted rows", review_json(review_display_rows(facts$rows, question))),
       coverage_rule, paste("Task", question), paste("Evidence", review_json(facts)),
       paste("Candidate", review_json(as.list(spans))), sep = "\n")
     links$note <- sprintf(paste("Return one complete JSON object. Include every span and coverage.",
@@ -617,6 +627,7 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
               !all(vapply(findings, review_string, TRUE))) stop("Missing findings.")
           x[["findings"]] <- NULL
         }
+        links$original <- x[["search"]]
         links$search <- review_search(x[["search"]], names(spans), length(records$records),
                                       !is.null(runner), question)
         x[["search"]] <- NULL
@@ -674,15 +685,7 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
         "supported"
       }, "")
       if (!is.null(records) && !is.null(runner)) {
-        tested <- tryCatch(review_challenges(links$search, source, runner),
-                           error = function(e) NULL)
-        if (is.null(tested)) {
-          checked <- vapply(links$search, function(a) nzchar(a[[4L]]), TRUE)
-          codes[checked & codes == "supported"] <- "uncertain"
-        } else {
-          links$search <- tested
-          codes[vapply(tested, function(a) a[[3L]] > 0, TRUE)] <- "unsupported"
-        }
+        codes <- review_links(links$search, links, spans, source, records, facts, codes, runner)
       }
       if (!is.null(facts$comparison) && length(alternate) != 1L) x[["coverage"]] <- "missing"
       if (!is.null(facts$verified_replays)) {
@@ -709,7 +712,13 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
       codes
     }
     # Reassess malformed references once. Never retry a substantive rejection.
-    review_object(ask, model, prompt, max_tokens, decode, links$note)
+    codes <- review_object(ask, model, prompt, max_tokens, decode, links$note, outer = !is.null(critic))
+    if (!is.null(critic) && all(codes == "supported")) {
+      links$independent <- review_identifiability(spans, facts, question, records,
+                                                links$original, critic, ask, max_tokens)
+      codes[names(spans)] <- links$independent
+    }
+    codes
   }
   check <- getExportedValue("aisdk", "verify_prose")
   verdict <- check(text, judge)
@@ -728,6 +737,10 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
     audit$source_row <- part(2L, 0)
     audit$counter_row <- part(3L, 0)
     if (!is.null(runner)) {
+      audit$source_n <- unname(c(links$counts, coverage = 0L)[audit$id])
+      audit$partition <- unname(c(links$partitions, coverage = "")[audit$id])
+      audit$planted <- unname(c(links$controls, coverage = 0L)[audit$id])
+      audit$second_read <- audit$id %in% names(links$independent)
       audit$test_id <- vapply(part(4L, ""), function(x) if (nzchar(x)) review_hash(x) else "", "")
     }
     audit$record_set <- review_hash(records)

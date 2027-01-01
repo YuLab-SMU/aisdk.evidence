@@ -65,7 +65,16 @@
 #'   reject a claim but cannot grant approval. On a three-way reference
 #'   split this mode allows one additional independent tie-break within
 #'   the existing shared request cap. Two references must agree across
-#'   all probes. The worker never breaks a tie.
+#'   all probes. The worker never breaks a tie. With probe enabled,
+#'   additionally remove one record from each of up to four groups
+#'   with three or more records and compare both programs on each input.
+#'   The audit distinguishes source rows linked by key, tested predicates,
+#'   successful planted controls, and group probes shared by the report.
+#'   Only scalar comparisons, missingness and duplicate tests within
+#'   cited keys are supported for direct record assertions. Other tests
+#'   cannot justify release. A second reader (referee) receives the task,
+#'   draft, evidence summaries and proposed challenges for a semantic veto.
+#'   Reserve two calls for verification within the original limit.
 #' @param literal_title For English titles, require words of four or more
 #'   letters to come from the question, unit, key field or neutral connecting
 #'   words. A conservative guard against invented subjects. Set FALSE for
@@ -137,6 +146,10 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
   checks <- names(controls)
   control_id <- if (length(checks)) review_hash(controls)
   samples <- if (probe) c(list(review_sample(raw), review_sample(raw, alternate = TRUE)), controls)
+  ablate <- if (probe && inspect_source) review_ablate(raw, group)
+  if (length(ablate)) {
+    samples <- c(samples, unname(lapply(ablate, function(i) raw[-i, , drop = FALSE])))
+  }
   groups <- if (!is.null(group)) unique(as.character(raw[[group]]))
   observed <- if (!is.null(group)) sum(!is.na(groups)) else NA_integer_
   cache <- new.env(parent = emptyenv())
@@ -195,8 +208,15 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
     if (is.null(cache$target)) {
       if (is.null(ask)) return(NULL)
       resolve <- function(reader, instruction) {
-        review_reference(raw, paste(question, instruction), reader, runner, ask, max_tokens[1L], samples,
-                         capture = inspect_source)
+        # Re-entering this live review after interruption must not discard
+        # completed independent runs or ask a different question in their place.
+        key <- review_hash(instruction)
+        if (is.null(cache$attempts[[key]])) {
+          value <- review_reference(raw, paste(question, instruction), reader, runner, ask,
+                                    max_tokens[1L], samples, capture = inspect_source)
+          cache$attempts[[key]] <- value
+        }
+        cache$attempts[[key]]
       }
       target <- resolve(model, "")
       cache$calculations <- 1L
@@ -231,18 +251,44 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
       if (length(checks)) cache$facts$verified_replays <- checks
       if (inspect_source) cache$records <- review_records(raw, target, group)
       cache$target <- target
+      cache$attempts <- NULL
     }
     difference <- review_mismatch(actual, cache$target, tolerance)
     if (!is.null(difference)) return(list(feedback = difference))
+    if (inspect_source) {
+      cache$detected <- review_controls_detected(actual, cache$target, tolerance)
+      for (i in seq_along(ablate)) {
+        at <- 2L + length(checks) + i
+        cache$detected <- cache$detected + review_controls_detected(
+          cache$subset[[at]], attr(cache$target, "sample")[[at]], tolerance)
+      }
+    }
     fingerprint <- function() review_hash(list(original, question, control_id, cache$facts, cache$records,
       item[["revision"]], script_id, item[["table"]], item[["plot"]]))
     revision <- fingerprint()
     if (!identical(revision, cache$revision)) {
       if (is.null(ask)) return(NULL)
       cache$approved <- NULL
+      if (!identical(cache$reading_for, revision)) {
+        cache$reading <- new.env(parent = emptyenv())
+        cache$reading_for <- revision
+      }
+      reclassify <- if (inspect_source) function() {
+        if (is.null(cache$operation_check)) {
+          fresh <- review_reference(raw, paste(question,
+            "Compute independently. Label the mathematical statistic even when implemented manually."),
+            referee, runner, ask, max_tokens[1L], samples)
+          cache$calculations <- cache$calculations + 1L
+          if (!is.null(review_mismatch(fresh, cache$target, tolerance))) {
+            stop("Independent operation check disagrees.")
+          }
+          cache$operation_check <- attr(fresh, "operation", exact = TRUE) %||% "unknown"
+        }
+        cache$operation_check
+      }
       issue <- review_visual(item[["plot"]], cache$target, question, unit, vision,
                              ask, max_tokens[2L], caption, columns[[1L]], literal_title,
-                             if (probe) item[["script"]], c(observed, nrow(raw)))
+                             if (probe) item[["script"]], c(observed, nrow(raw)), cache$reading, reclassify)
       if (is.null(issue) && !is.null(comparison) && is.null(cache$facts$comparison)) {
         cache$facts$comparison <- review_comparison(raw, comparison, cache$target, observed, unit,
           list(model, referee), runner, ask, max_tokens[1L], samples, tolerance, checks)
@@ -270,6 +316,9 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
                 "Give conditional rules as conditions, not events. Do not assert actual omissions,",
                 "necessity, impossibility or a change of denominator unless verified at that level.",
                 "Keep the input record, intermediate unit and final statistic distinct.",
+                "State exactly what the output measures. Do not attribute properties to an",
+                "unmeasured quantity. Check whether the same observations permit the opposite.",
+                "Keep explicit group keys beside their results. Omit unrequested rank numbers.",
                 "Limit factual numbers to the requested output. Omit unrequested comparisons."
               ) else "",
               if (!is.null(comparison)) paste("Put the second result in one sentence beginning with the prefix Alternative:",
@@ -293,9 +342,17 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
     cache$approved <- NULL
     if (!review_string(checkpoint(NULL))) stop("Evidence unavailable.")
     result <- review_answer(text, cache$facts, question, judge, ask, max_tokens[3L], cache$revision,
-                            cache$records, if (inspect_source) raw, if (inspect_source) runner)
+                            cache$records, if (inspect_source) raw, if (inspect_source) runner,
+                            if (inspect_source) referee)
     attr(result, "claim_audit")$calculations <- cache$calculations
     attr(result, "claim_audit")$sample_checked <- probe
+    if (inspect_source) {
+      audit <- attr(result, "claim_audit")
+      audit$gate_controls <- cache$detected
+      audit$group_probes <- length(ablate)
+      audit$probe_id <- review_hash(list(original, ablate, cache$subset))
+      attr(result, "claim_audit") <- audit
+    }
     if (length(checks)) attr(result, "claim_audit")$replay_count <- length(checks)
     if (isTRUE(result)) cache$approved <- list(text = review_hash(text), verdict = result)
     result
@@ -329,5 +386,5 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
       2L * as.integer(!is.null(comparison) && is.null(cache$facts$comparison))
   }
   getExportedValue("aisdk", "delivery_review")(checkpoint, verify, confirm,
-    instructions = guidance, checkpoint_calls = pending)
+    reserve = if (inspect_source) 2L else 1L, instructions = guidance, checkpoint_calls = pending)
 }

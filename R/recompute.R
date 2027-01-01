@@ -238,6 +238,7 @@ review_reference <- function(data, question, model, runner, ask, max_tokens, sam
     "After write.csv you may append one R comment naming the final per-group statistic:",
     "# operation: NAME (use one of", paste(review_operations, collapse = ", "), ").",
     "Name the final statistic. Use mean for weighted, geometric and harmonic means.",
+    "Use median for all 50th percentiles, including weighted or manually ordered medians.",
     "A constant multiplier only changes units: for K * f(x) name f. When reducing transformed",
     "observations, name the outer reduction. Use other for a ratio of sums.",
     "Return the entire R program, starting with read.csv."))

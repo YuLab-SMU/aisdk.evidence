@@ -31,7 +31,14 @@ review_display_rows <- function(rows, question) {
   if (length(count) != 1L) return(rows)
   digits <- if (count %in% review_cardinals) match(count, review_cardinals) - 1L else as.integer(count)
   for (key in intersect(c("value", "behind_leader"), names(rows))) {
-    rows[[key]] <- sprintf("%.*f", digits, rows[[key]])
+    x <- rows[[key]]
+    # Resolve binary noise at a decimal half-step on the presentation
+    # copy only. Do not pre-round either operand of a difference.
+    y <- abs(x) * 10^digits
+    near <- is.finite(y) & y < 2^48 &
+      abs((y - floor(y)) - .5) <= 8 * .Machine$double.eps * pmax(1, y)
+    x[near] <- sign(x[near]) * ceiling(y[near]) / 10^digits
+    rows[[key]] <- sprintf("%.*f", digits, x)
   }
   rows
 }
