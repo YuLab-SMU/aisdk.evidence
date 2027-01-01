@@ -5,6 +5,9 @@
   group key, field, predicate and quantifier. The host binds source positions
   and verifies opposite outcomes in isolation. Rule references resolve to
   exact task sentences. This mode is off by default.
+  A veto preserves the result of a valid observation plan. The audit field
+  `observation_holds` records whether the measured predicate holds, with
+  `NA` for unverified predicates. A successful check cannot reverse a veto.
 
 * `analysis_review()` budgets for independent calculation, plot review,
   drafting and one verified correction. It supplies a bounded schema and

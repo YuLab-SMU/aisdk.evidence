@@ -102,10 +102,14 @@ review_links <- function(search, links, spans, data, records, facts, codes, runn
       }
       links$counts[id] <- length(positions)
       links$partitions[id] <- review_hash(list(keys, parts, data[positions, , drop = FALSE]))
-      if (query[[1L]] == "record" && query[[3L]] == 0 && codes[id] == "supported") {
+      # A semantic veto cannot establish what a typed predicate measured.
+      # Check even a rejected observation, without reversing the veto.
+      observation <- links$plan[[id]]
+      provisional <- codes[id] == "supported"
+      if (query[[1L]] == "record" && query[[3L]] == 0 &&
+          (provisional || !is.null(observation))) {
         check <- tryCatch({
           index <- match(id, names(search))
-          observation <- links$plan[[id]]
           if (!is.null(observation)) {
             if (length(keys) != 1L || keys != observation$key) stop("Wrong observation key.")
             review_query_proof(observation, query[[4L]], data, field, runner, index)
@@ -114,17 +118,21 @@ review_links <- function(search, links, spans, data, records, facts, codes, runn
           }
         }, error = function(e) NULL)
         if (is.null(check)) {
-          codes[id] <- "uncertain"
+          if (provisional) codes[id] <- "uncertain"
+          if (!is.null(observation)) query[[2L]] <- 0L
         } else {
           links$controls[id] <- check$controls
           query[[3L]] <- check$row
           if (!is.null(check$witness)) {
+            links$holds[id] <- check$ok
             links$witness[id] <- check$witness
             # A partition anchor is not a positive witness.
             query[[2L]] <- check$witness
             links$original[[id]]$observed_match <- check$witness > 0L
           }
-          if (check$row > 0 || identical(check$ok, FALSE)) codes[id] <- "unsupported"
+          if (provisional && (check$row > 0 || identical(check$ok, FALSE))) {
+            codes[id] <- "unsupported"
+          }
         }
       }
     }

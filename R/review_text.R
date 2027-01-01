@@ -648,6 +648,11 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
               links$original[[sid]]$quote <- resolved$response$search[[sid]]$quote
             }
           }
+          # An incomplete first assessment may have measured a different plan.
+          links$controls[] <- 0L
+          links$partitions[] <- ""
+          links$counts[] <- 0L
+          links$holds <- stats::setNames(rep(NA, length(spans)), names(spans))
           links$witness <- stats::setNames(integer(length(spans)), names(spans))
           x <- resolved$response
         }
@@ -768,6 +773,7 @@ review_answer <- function(text, facts, question, model, ask, max_tokens, revisio
         audit$observation <- vapply(audit$id, function(id) {
           if (id %in% names(links$plan)) review_json(links$plan[[id]]) else ""
         }, "")
+        audit$observation_holds <- unname(c(links$holds, coverage = NA)[audit$id])
         audit$witness_row <- unname(c(links$witness, coverage = 0L)[audit$id])
       }
       audit$test_id <- vapply(part(4L, ""), function(x) if (nzchar(x)) review_hash(x) else "", "")

@@ -119,3 +119,45 @@ test_that("unrelated nulls do not affect a group-local scalar comparison", {
   d$x[1] <- NA_real_
   expect_error(resolve(d), "Ambiguous")
 })
+
+test_that("a veto does not count as running an observation or suppress the control", {
+  skip_if_not("verify_prose" %in% getNamespaceExports("aisdk"))
+  d <- data.frame(k = c(11, 90, 11, 90), x = c(0, 2, 3, 5))
+  target <- data.frame(group = c(90, 11), n = 2, value = c(7, 3))
+  facts <- review_facts(target, 2L, "kg")
+  veto <- function(key, broken = FALSE) {
+    calls <- runs <- 0L
+    ask <- function(model, ...) {
+      calls <<- calls + 1L
+      review_json(list(s1 = list("unsupported"), coverage = "supported",
+        findings = list(s1 = "negative assessment before any measurement"),
+        search = list(s1 = list(basis = "record", key = key, field = "x",
+                                op = "zero", expect = "any"))))
+    }
+    runner <- function(code, data) {
+      runs <<- runs + 1L
+      expect_true(all(data$k == key))
+      hit <- which(data$x == 0)
+      data.frame(group = 1, n = nrow(data), value = if (broken || !length(hit)) 0L else hit[1L])
+    }
+    res <- review_answer(sprintf("Group %s includes a zero.", key), facts,
+                         "Compare these groups.", "a", ask, 500, "rev",
+                         review_records(d, target, "k"), d, runner, "b", TRUE)
+    expect_false(isTRUE(res))
+    expect_identical(calls, 1L)
+    expect_identical(runs, 2L)
+    audit <- attr(res, "claim_audit")
+    expect_identical(audit$status[1L], "unsupported")
+    audit[1L, ]
+  }
+  yes <- veto(11)
+  expect_true(yes$observation_holds)
+  expect_identical(yes$witness_row, 1L)
+  no <- veto(90)
+  expect_false(no$observation_holds)
+  expect_identical(no$planted, 1L)
+  missing <- veto(90, TRUE)
+  expect_true(is.na(missing$observation_holds))
+  expect_identical(missing$planted, 0L)
+  expect_equal(missing$source_row, 0)
+})
