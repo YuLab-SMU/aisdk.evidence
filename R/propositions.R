@@ -196,9 +196,14 @@ proposition_read <- function(spans, facts, task, records, cards, rules, reader, 
     "O = this sentence's independently executed raw observation. Check that the predicate",
     "matches the WORDS, including field, group, level and quantifier. Do not assume the",
     "plan is relevant. Require O for specific claims of observed raw events or counts.",
+    "For universal claims the plan counts violations. Zero violations proves the",
+    "universal, not its opposite. Test the quantifier against the observed count.",
     "A rule is a definition, not proof an event happened. Its logical consequences are",
     "valid. Distinguish a statement of lost information from a claim about hidden reality.",
     "A conditional need not have occurred. Check the unit of analysis and denominator.",
+    "For each explanation identify the unit selected, normalized or averaged first.",
+    "Try holding that unit's result fixed while changing totals or varying its size.",
+    "Object to claims that change levels, or opposite accounts in different sentences.",
     "A limitation can state what a method cannot determine. Do not demand missing evidence",
     "for a denial of knowledge. Never permit invented explanations, direction, reliability,",
     "accuracy or agreement with an unobserved truth. Try changing what is unobserved",
@@ -285,6 +290,8 @@ proposition_review <- function(text, facts, question, model, ask, cap, revision,
     rules <- review_rule_index(question)
     ids <- c(names(spans), "coverage")
     host <- c(vapply(cards, "[[", "", "code"), coverage = "supported")
+    required <- proposition_coverage(proposition_requirements(question, names(source), field), cards)
+    if (any(vapply(required, function(x) !length(x$spans), TRUE))) host["coverage"] <- "missing"
     # No reader can overturn a counterexample. A rejected draft still
     # needs a complete audit before release, including unchanged sentences.
     reads <- list()
@@ -301,7 +308,9 @@ proposition_review <- function(text, facts, question, model, ask, cap, revision,
       statuses <- vapply(reads, function(x) x$codes[[id]], "")
       disputed <- statuses != "supported"
       decision <- if (host[id] != "supported") {
-        if (host[id] == "uncertain") "unverified" else if (!is.null(card$proof) &&
+        if (id == "coverage") "missing_observation" else if (host[id] == "uncertain") {
+          "unverified"
+        } else if (!is.null(card$proof) &&
             !card$proof$holds) "counterexample" else "host_check"
       } else if (!length(reads)) {
         "deferred"
@@ -327,6 +336,7 @@ proposition_review <- function(text, facts, question, model, ask, cap, revision,
         basis = if (id == "coverage") "" else if (raw) "record" else if (length(applied)) "rule" else "table",
         rows = paste(card$rows, collapse = ","), source_n = card$n %||% 0L,
         partition = card$partition %||% "", statement_id = card$claim,
+        obligations = if (id == "coverage") review_json(required) else "",
         observation = if (raw) review_json(card$plan) else "",
         observation_holds = fact$holds %||% NA, observed_count = fact$count %||% NA_integer_,
         control_count = fact$control %||% NA_integer_, planted = as.integer(!is.null(fact)),

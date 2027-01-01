@@ -92,6 +92,11 @@
 #'   Excludes comparison and invariant reports. At most 32 spans. Both
 #'   readers must agree to release. An unsubstantiated objection leaves
 #'   the report unverified. Stored judgments can quote parts of the text.
+#'   Explicit original-group count requests in the supported grammar
+#'   (at most eight) are computed before drafting. A separate, independently
+#'   verified exact count is required for each requested selector. Coverage
+#'   records can include the matching task sentence. Other requests still
+#'   require both readers and may be misunderstood.
 #' @param literal_title For English titles, require words of four or more
 #'   letters to come from the question, unit, key field or neutral connecting
 #'   words. A conservative guard against invented subjects. Set FALSE for
@@ -176,6 +181,7 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
   groups <- if (!is.null(group)) unique(as.character(raw[[group]]))
   observed <- if (!is.null(group)) sum(!is.na(groups)) else NA_integer_
   cache <- new.env(parent = emptyenv())
+  jobs <- if (propositions) proposition_requirements(question, names(raw), group)
   display_facts <- function(display) {
     # Keep evidence IDs in key order. Sort only the writer's view by rank.
     display$rows <- display$rows[order(display$rows$rank), , drop = FALSE]
@@ -318,6 +324,9 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
         cache$calculations <- cache$calculations + 2L
         revision <- fingerprint()
       }
+      if (is.null(issue) && length(jobs) && is.null(cache$observation_brief)) {
+        cache$observation_brief <- proposition_brief(jobs, raw, group, runner)
+      }
       cache$evidence <- if (is.null(issue)) {
         paste("The host verified the table and rendered chart by independent calculation.",
               "Files finished. Return short plain prose with exactly the requested findings.",
@@ -356,6 +365,7 @@ analysis_review <- function(data, question, artifacts, model, runner, unit, grou
                 "Use precise terms such as missing, distinct, positive or zero values.",
                 "Never add unrequested raw claims. Use plain English without Markdown."),
               display_facts(cache$facts), "Revision", revision,
+              if (length(jobs)) cache$observation_brief,
               if (length(checks)) paste(
                 "MANDATORY final sentence. Report the host's actual check(s):",
                 paste(names(invariants), collapse = ", "),

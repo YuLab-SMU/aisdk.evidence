@@ -130,7 +130,12 @@ group and field per raw assertion, with a count, presence or absence
 predicate. For example, "In group 7, cost has 3 distinct values."
 Excludes comparison and invariant reports. At most 32 spans. Both
 readers must agree to release. An unsubstantiated objection leaves
-the report unverified. Stored judgments can quote parts of the text.}
+the report unverified. Stored judgments can quote parts of the text.
+Explicit original-group count requests in the supported grammar
+(at most eight) are computed before drafting. A separate, independently
+verified exact count is required for each requested selector. Coverage
+records can include the matching task sentence. Other requests still
+require both readers and may be misunderstood.}
 }
 \value{
 An aisdk delivery review. Keep it live for read-only confirmation.
